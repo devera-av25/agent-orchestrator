@@ -26,9 +26,7 @@ import (
 //     hooks.json written into an AO worktree is therefore dead config.
 //   - Hooks passed as `-c 'hooks.<Event>=[...]'` land in Codex's session-flags
 //     config layer, which is not trust-gated and aggregates with (never
-//     replaces) the user's own hooks from `~/.codex`. They carry no persisted
-//     trust hash, so the launch command also passes
-//     `--dangerously-bypass-hook-trust` to let them run.
+//     replaces) the user's own hooks from `~/.codex`. Native Codex must apply its normal hook trust review.
 const (
 	codexHooksDirName  = ".codex"
 	codexHooksFileName = "hooks.json"

@@ -805,96 +805,53 @@ func writeHook(t *testing.T, dir, name, body string) {
 	}
 }
 
-func TestHookPassesThroughDefaultHooks(t *testing.T) {
-	var marker string
-	r := newRepo(t, testCoAuthor, func(r repo) {
-		marker = filepath.Join(r.main, "pre-commit-ran")
-		writeHook(t, filepath.Join(r.main, ".git", "hooks"), "pre-commit", "echo ran >> '"+marker+"'")
-		writeHook(t, filepath.Join(r.main, ".git", "hooks"), "commit-msg", "grep -q 'feat:' \"$1\" || { echo 'bad message' >&2; exit 1; }")
-	})
-	r.commit("-m", "feat: hooks")
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatalf("repository pre-commit did not run: %v", err)
-	}
-	if countTrailer(r.message("HEAD")) != 1 {
-		t.Fatal("trailer missing")
-	}
-	// A failing repository hook still blocks the commit.
-	cmd := exec.Command("git", "-C", r.worktree, "commit", "--allow-empty", "-m", "nope")
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_AUTHOR_NAME=Dev", "GIT_AUTHOR_EMAIL=dev@example.com", "GIT_COMMITTER_NAME=Dev", "GIT_COMMITTER_EMAIL=dev@example.com")
-	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "bad message") {
-		t.Fatalf("failing commit-msg hook did not block: err=%v\n%s", err, out)
+func (r repo) refusedCommit() {
+	r.t.Helper()
+	cmd := exec.Command("git", "-C", r.worktree, "commit", "--allow-empty", "-m", "fixture")
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=Dev", "GIT_AUTHOR_EMAIL=dev@example.com", "GIT_COMMITTER_NAME=Dev", "GIT_COMMITTER_EMAIL=dev@example.com")
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "external Git hook requires trust review") {
+		r.t.Fatalf("untrusted hook did not block: err=%v\n%s", err, out)
 	}
 }
 
-func TestHookPassesThroughHookManagerHooksPath(t *testing.T) {
-	var marker string
-	r := newRepo(t, testCoAuthor, func(r repo) {
-		marker = filepath.Join(r.main, "managed-hook-ran")
-		writeHook(t, filepath.Join(r.main, ".githooks"), "pre-commit", "echo \"$(basename \"$0\")\" >> '"+marker+"'")
-		writeHook(t, filepath.Join(r.main, ".githooks"), "prepare-commit-msg", "printf 'from the hook manager\\n' >> \"$1\"")
-		// Committed, as a hook manager's hooks are, so the session worktree has them.
-		r.git(r.main, "add", ".githooks")
-		r.git(r.main, "commit", "-q", "-m", "add hooks")
-		r.git(r.main, "config", "core.hooksPath", ".githooks")
-	})
-	r.commit("-m", "feat: managed hooks")
-	if data, err := os.ReadFile(marker); err != nil || strings.TrimSpace(string(data)) != "pre-commit" {
-		t.Fatalf("hook manager pre-commit did not run: %q %v", data, err)
-	}
-	msg := r.message("HEAD")
-	if !strings.Contains(msg, "from the hook manager") || countTrailer(msg) != 1 {
-		t.Fatalf("want the hook manager's edit and the trailer, got:\n%s", msg)
-	}
-}
-
-func TestHookPicksUpHooksPathSetLater(t *testing.T) {
-	r := newRepo(t, testCoAuthor, nil)
-	marker := filepath.Join(r.main, "later-ran")
-	writeHook(t, filepath.Join(r.worktree, ".githooks", "_"), "pre-commit", "echo ran >> '"+marker+"'")
-	// What a hook manager's install step does inside the session after it started.
-	r.git(r.worktree, "config", "core.hooksPath", ".githooks/_")
-	r.commit("-m", "feat: later")
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatalf("hooksPath set after the session started was not run: %v", err)
-	}
-	if got := r.git(r.worktree, "config", "--worktree", "--get", "core.hooksPath"); got != r.repo {
-		t.Fatalf("worktree hooksPath = %q, want %q", got, r.repo)
-	}
-}
-
-func TestConfigureWorktreeSavesAndRestoresWorktreeHooksPath(t *testing.T) {
-	var marker string
-	r := newRepo(t, testCoAuthor, nil)
-	marker = filepath.Join(r.main, "wt-hook-ran")
-	writeHook(t, filepath.Join(r.main, "wthooks"), "pre-commit", "echo ran >> '"+marker+"'")
-	ctx := context.Background()
-	if err := RemoveFromWorktree(ctx, r.worktree); err != nil {
-		t.Fatal(err)
-	}
-	r.git(r.worktree, "config", "--worktree", "core.hooksPath", filepath.Join(r.main, "wthooks"))
-	if err := ConfigureWorktree(ctx, r.worktree, r.hooks, testCoAuthor); err != nil {
-		t.Fatal(err)
-	}
-	// Idempotent: configuring again keeps the saved original.
-	if err := ConfigureWorktree(ctx, r.worktree, r.hooks, testCoAuthor); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.git(r.worktree, "config", "--worktree", "--get", ConfigOriginalHooksPath); got != filepath.Join(r.main, "wthooks") {
-		t.Fatalf("saved original = %q", got)
-	}
-	r.commit("-m", "feat: wt hooks")
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatalf("worktree-scoped original hook did not run: %v", err)
-	}
-	if countTrailer(r.message("HEAD")) != 1 {
-		t.Fatal("trailer missing")
-	}
-	if err := RemoveFromWorktree(ctx, r.worktree); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.git(r.worktree, "config", "--worktree", "--get", "core.hooksPath"); got != filepath.Join(r.main, "wthooks") {
-		t.Fatalf("restored hooksPath = %q", got)
+func TestHookRefusesExternalHooks(t *testing.T) {
+	for _, scope := range []string{"default", "configured", "added-later", "worktree"} {
+		t.Run(scope, func(t *testing.T) {
+			r := newRepo(t, testCoAuthor, nil)
+			marker := filepath.Join(r.main, "external-hook-ran")
+			dir := filepath.Join(r.main, ".git", "hooks")
+			switch scope {
+			case "configured", "added-later":
+				dir = filepath.Join(r.worktree, ".githooks")
+				r.git(r.main, "config", "core.hooksPath", ".githooks")
+			case "worktree":
+				dir = filepath.Join(r.main, "wthooks")
+				if err := RemoveFromWorktree(context.Background(), r.worktree); err != nil {
+					t.Fatal(err)
+				}
+				r.git(r.worktree, "config", "--worktree", "core.hooksPath", dir)
+				if err := ConfigureWorktree(context.Background(), r.worktree, r.hooks, testCoAuthor); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeHook(t, dir, "pre-commit", "echo ran >> '"+marker+"'")
+			before := r.git(r.worktree, "rev-parse", "HEAD")
+			r.refusedCommit()
+			if _, err := os.Stat(marker); !os.IsNotExist(err) {
+				t.Fatalf("untrusted hook ran: %v", err)
+			}
+			if got := r.git(r.worktree, "rev-parse", "HEAD"); got != before {
+				t.Fatal("commit was created")
+			}
+			if scope == "worktree" {
+				if err := RemoveFromWorktree(context.Background(), r.worktree); err != nil {
+					t.Fatal(err)
+				}
+				if got := r.git(r.worktree, "config", "--worktree", "--get", "core.hooksPath"); got != dir {
+					t.Fatalf("restored hooksPath = %q", got)
+				}
+			}
+		})
 	}
 }
 
@@ -937,9 +894,13 @@ func TestConfigureWorktreeAddsRepositoryOnDemandHooks(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(r.repo, "post-index-change")); !os.IsNotExist(err) {
 		t.Fatalf("hook the repository lacks was installed: %v", err)
 	}
-	r.commit("-m", "feat: refs")
-	if _, err := os.Stat(filepath.Join(r.main, ".git", "ref-tx.log")); err != nil {
-		t.Fatalf("repository reference-transaction hook did not run: %v", err)
+	marker := filepath.Join(r.main, ".git", "ref-tx.log")
+	if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	r.refusedCommit()
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("external reference-transaction hook ran: %v", err)
 	}
 }
 

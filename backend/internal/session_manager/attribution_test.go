@@ -654,8 +654,7 @@ func TestPRFooterChoiceIsNotRecordedWhenReposCannotBeListed(t *testing.T) {
 }
 
 // Project setup that points the worktree's core.hooksPath at the repository's
-// own hooks (as a hook manager does) keeps the session's trailer, and the
-// dispatcher still runs those hooks.
+// own hooks (as a hook manager does) does not authorize the external hook.
 func TestSetupThatReplacesHooksPathKeepsAttribution(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses Unix git hook scripts")
@@ -673,15 +672,13 @@ func TestSetupThatReplacesHooksPathKeepsAttribution(t *testing.T) {
 	if err := m.provisionWorkspace(ctx, project, "s-1", wt); err != nil {
 		t.Fatal(err)
 	}
-	if msg := commitMessage(t, wt); !strings.Contains(msg, "Co-authored-by: "+attribution.Bot.CoAuthor()) {
-		t.Fatalf("commit after setup lost the trailer:\n%s", msg)
-	}
+	assertUntrustedHookRefused(t, wt)
 	common, err := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if log, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(common)), "repo-hook.log")); err != nil || !strings.Contains(string(log), "ran") {
-		t.Fatalf("the repository's own commit-msg hook did not run: %v %q", err, log)
+	if _, err := os.Stat(filepath.Join(strings.TrimSpace(string(common)), "repo-hook.log")); !os.IsNotExist(err) {
+		t.Fatalf("external hook ran: %v", err)
 	}
 }
 
@@ -706,10 +703,16 @@ func TestProvisionWorkspaceDispatchesHookInstalledBySetup(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(worktreeConfig(t, wt, "core.hooksPath"), "reference-transaction")); err != nil {
 		t.Fatalf("no dispatcher for the hook setup installed: %v", err)
 	}
-	if msg := commitMessage(t, wt); !strings.Contains(msg, attribution.Bot.Trailer()) {
-		t.Fatalf("no trailer:\n%s", msg)
+	assertUntrustedHookRefused(t, wt)
+	if _, err := os.Stat(filepath.Join(root, "repo", ".git", "ref-tx.log")); !os.IsNotExist(err) {
+		t.Fatalf("external hook ran: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "repo", ".git", "ref-tx.log")); err != nil {
-		t.Fatalf("the hook setup installed did not run: %v", err)
+}
+
+func assertUntrustedHookRefused(t *testing.T, wt string) {
+	t.Helper()
+	cmd := exec.Command("git", "-C", wt, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "fixture")
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "external Git hook requires trust review") {
+		t.Fatalf("untrusted hook not refused: %v %s", err, out)
 	}
 }

@@ -3,9 +3,8 @@
 #
 # A session worktree points core.hooksPath (worktree scope only) at this
 # directory. Every hook name is a copy of this script. prepare-commit-msg and
-# commit-msg add Orchestrator's Co-authored-by trailer; every hook then hands
-# off to the hook the repository itself would have run (a hook manager's
-# core.hooksPath or .git/hooks), so the repository's own hooks keep working.
+# commit-msg add Orchestrator's Co-authored-by trailer. External executable
+# hooks are refused pending explicit trust; they are never chained.
 
 hook=$(basename "$0")
 here=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)
@@ -478,6 +477,10 @@ add_trailer() {
 }
 
 original=$(original_hook)
+if [ -n "$original" ]; then
+	printf '%s\n' "AO: external Git hook requires trust review ($hook); hook refused" >&2
+	exit 1
+fi
 case "$hook" in
 prepare-commit-msg | commit-msg)
 	args_exact=0
@@ -489,14 +492,8 @@ prepare-commit-msg | commit-msg)
 	if [ "$hook" = prepare-commit-msg ]; then
 		snapshot_template "$1" "$2"
 	fi
-	if [ -n "$original" ]; then
-		"$original" "$@" || exit $?
-	fi
 	add_trailer "$1" "$2"
 	exit 0
 	;;
 esac
-if [ -n "$original" ]; then
-	exec "$original" "$@"
-fi
 exit 0

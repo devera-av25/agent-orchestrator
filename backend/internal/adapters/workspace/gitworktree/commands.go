@@ -1,5 +1,7 @@
 package gitworktree
 
+import "os"
+
 import "strings"
 
 func checkRefFormatBranchArgs(repo, branch string) []string {
@@ -32,7 +34,7 @@ func fetchBranchArgs(repo, remote, branch string) []string {
 const worktreeAddForce = "--force"
 
 func worktreeAddBranchArgs(repo, path, branch string, force bool) []string {
-	args := []string{"-C", repo, "worktree", "add"}
+	args := []string{"-C", repo, "-c", "core.hooksPath=" + os.DevNull, "worktree", "add"}
 	if force {
 		args = append(args, worktreeAddForce)
 	}
@@ -40,7 +42,7 @@ func worktreeAddBranchArgs(repo, path, branch string, force bool) []string {
 }
 
 func worktreeAddNewBranchArgs(repo, branch, path, baseRef string, force bool) []string {
-	args := []string{"-C", repo, "worktree", "add"}
+	args := []string{"-C", repo, "-c", "core.hooksPath=" + os.DevNull, "worktree", "add"}
 	if force {
 		args = append(args, worktreeAddForce)
 	}

@@ -199,12 +199,12 @@ func ClaudePermissionArgs(policy PermissionPolicy) []string {
 // CodexPermissionArgs maps AO policy onto Codex approval flags.
 func CodexPermissionArgs(policy PermissionPolicy) []string {
 	switch NormalizePermissionPolicy(policy) {
-	case PermissionAcceptEdits:
-		return []string{"--ask-for-approval", "on-request"}
-	case PermissionAuto:
-		return []string{"--ask-for-approval", "on-request", "-c", `approvals_reviewer="auto_review"`}
-	default:
+	case PermissionBypassPermissions:
 		return []string{"--dangerously-bypass-approvals-and-sandbox"}
+	case PermissionAuto:
+		return []string{"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="auto_review"`}
+	default:
+		return []string{"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="user"`}
 	}
 }
 

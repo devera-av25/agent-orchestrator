@@ -322,8 +322,7 @@ func TestActToolNeedsFullAccess(t *testing.T) {
 		wantSend           bool
 	}{
 		{"default mode is refused", `{"settings":{"approvalMode":"default"}}`, false},
-		// Codex runs its default with no approvals or sandbox and shows it as Full access.
-		{"Codex default mode is full access", `{"harness":"codex","settings":{"approvalMode":"default"}}`, true},
+		{"Codex default mode is not full access", `{"harness":"codex","settings":{"approvalMode":"default"}}`, false},
 		{"Codex approve-for-me is refused", `{"harness":"codex","settings":{"approvalMode":"auto"}}`, false},
 		{"Agy auto-approve is full access", `{"harness":"agy","settings":{"approvalMode":"auto"}}`, true},
 		{"Agy default mode is refused", `{"harness":"agy","settings":{"approvalMode":"default"}}`, false},

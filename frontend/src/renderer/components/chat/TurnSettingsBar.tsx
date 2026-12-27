@@ -74,7 +74,7 @@ const APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }
 	default: { label: "Use agent permissions", description: "Follows the agent's own permission settings" },
 	"accept-edits": { label: "Accept edits", description: "File edits apply without asking" },
 	auto: { label: "Auto-approve", description: "Approves routine actions and asks about risky ones" },
-	"bypass-permissions": { label: "Bypass permissions", description: "Never asks before acting" },
+	"bypass-permissions": { label: "Bypass permissions", description: "Unrestricted filesystem access without approval; choose only if trusted" },
 };
 
 const APPROVAL_ORDER: ApprovalMode[] = [
@@ -118,14 +118,11 @@ const PERPLEXITY_APPROVAL_COPY: Record<ApprovalMode, { label: string; descriptio
 	auto: { ...APPROVAL_COPY.auto, description: "Edits files and runs commands without asking" },
 };
 
-// Codex has three distinct permission profiles. Its default is already full
-// access in AO's isolated worktree posture, so expose it as that rather than a
-// fourth, ambiguous "default" option.
 const CODEX_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }> = {
-	default: { label: "Full access", description: "Edits files and runs commands without asking" },
+	default: { label: "Default permissions", description: "Uses the runtime’s default approval and sandbox policy" },
 	"accept-edits": { label: "Ask for approval", description: "Asks before edits and commands that need it" },
 	auto: { label: "Approve for me", description: "Only asks about actions detected as potentially unsafe" },
-	"bypass-permissions": { label: "Bypass permissions", description: "Never asks before acting" },
+	"bypass-permissions": { label: "Bypass permissions", description: "Unrestricted filesystem access without approval; choose only if trusted" },
 };
 
 const CODEX_APPROVAL_ORDER: ApprovalMode[] = [
@@ -379,11 +376,7 @@ export function TurnSettingsBar({
 		(settings.approvalMode === "auto" || settings.approvalMode === "bypass-permissions")
 		? settings.approvalMode
 		: catalogMode;
-	// Codex's default is Full access, which the project stores as bypass.
-	const remembered = rememberMode !== undefined && rememberedPermissionMode !== undefined && (
-		rememberedPermissionMode === rememberMode ||
-		(harness === "codex" && rememberMode === "default" && rememberedPermissionMode === "bypass-permissions")
-	);
+	const remembered = rememberMode !== undefined && rememberedPermissionMode === rememberMode;
 	const projectStored = rememberedPermissionMode !== undefined;
 	const rememberScope = remembered ? "project" : !projectStored && appPermissionMode === rememberMode ? "all" : "off";
 	const chooseRememberScope = async (scope: string) => {

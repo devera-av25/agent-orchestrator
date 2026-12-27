@@ -298,8 +298,8 @@ func TestStartCompletesHandshakeAndOpensThread(t *testing.T) {
 		t.Fatal("thread/start sent unsupported top-level reasoningEffort")
 	}
 	// Default permissions must match what AO already gives a Codex TUI session.
-	if params.ApprovalPolicy != "never" || params.Sandbox != "danger-full-access" {
-		t.Errorf("default posture = %q/%q, want never/danger-full-access", params.ApprovalPolicy, params.Sandbox)
+	if params.ApprovalPolicy != "on-request" || params.Sandbox != "workspace-write" {
+		t.Errorf("default posture = %q/%q, want on-request/workspace-write", params.ApprovalPolicy, params.Sandbox)
 	}
 }
 
@@ -1302,11 +1302,13 @@ func TestSandboxAllowsNetworkFollowsTheCodexSandbox(t *testing.T) {
 		turnMode       ports.PermissionMode
 		want           bool
 	}{
-		{"full access at launch", false, false, ports.PermissionModeDefault, "", true},
+		{"default at launch", false, false, ports.PermissionModeDefault, "", false},
+		{"full access at launch", false, false, ports.PermissionModeBypassPermissions, "", true},
 		{"accept edits at launch", false, false, ports.PermissionModeAcceptEdits, "", false},
 		{"auto at launch", false, false, ports.PermissionModeAuto, "", false},
-		{"turn narrows full access", false, false, ports.PermissionModeDefault, ports.PermissionModeAcceptEdits, false},
-		{"turn widens accept edits", false, false, ports.PermissionModeAcceptEdits, ports.PermissionModeDefault, true},
+		{"turn narrows full access", false, false, ports.PermissionModeBypassPermissions, ports.PermissionModeDefault, false},
+		{"default cannot widen accept edits", false, false, ports.PermissionModeAcceptEdits, ports.PermissionModeDefault, false},
+		{"explicit bypass widens accept edits", false, false, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions, true},
 		{"read-only reviewer", true, false, ports.PermissionModeAcceptEdits, "", true},
 		{"read-only background", true, true, ports.PermissionModeAcceptEdits, "", false},
 		{"background cannot widen access", true, true, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions, false},
@@ -1324,11 +1326,12 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 		mode                      ports.PermissionMode
 		policy, sandbox, reviewer string
 	}{
-		{false, ports.PermissionModeDefault, "never", "danger-full-access", "user"},
+		{false, ports.PermissionModeDefault, "on-request", "workspace-write", "user"},
+		{false, "", "on-request", "workspace-write", "user"},
 		{false, ports.PermissionModeBypassPermissions, "never", "danger-full-access", "user"},
 		{false, ports.PermissionModeAcceptEdits, "on-request", "workspace-write", "user"},
 		{false, ports.PermissionModeAuto, "on-request", "workspace-write", "auto_review"},
-		{false, ports.PermissionMode("nonsense"), "never", "danger-full-access", "user"},
+		{false, ports.PermissionMode("nonsense"), "on-request", "workspace-write", "user"},
 		{true, ports.PermissionModeAuto, "never", "read-only", "user"},
 	} {
 		policy, sandbox, reviewer := launchApprovalSettings(tc.mode, tc.readOnly, false)
@@ -2833,5 +2836,18 @@ func TestNoFileEditsRunsMCPToolsWithoutAsking(t *testing.T) {
 	})
 	if err != nil || !reflect.DeepEqual(result, map[string]any{"action": "accept"}) || len(conv.pending) != 0 {
 		t.Fatalf("tool call = %#v, %v, pending = %#v", result, err, conv.pending)
+	}
+}
+
+func TestDefaultTurnCannotWidenSandbox(t *testing.T) {
+	for _, mode := range []ports.PermissionMode{ports.PermissionModeDefault, ports.PermissionMode("unknown"), ports.PermissionModeAcceptEdits} {
+		params := map[string]any{}
+		applyTurnSettings(params, ports.ChatTurnSettings{Approval: mode}, false, false, false)
+		if params["approvalPolicy"] != "on-request" || params["approvalsReviewer"] != "user" || !reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "workspaceWrite"}) {
+			t.Fatalf("mode %q: %#v", mode, params)
+		}
+	}
+	if !reflect.DeepEqual(turnSandboxPolicy("unknown"), map[string]any{"type": "readOnly"}) {
+		t.Fatal("unknown sandbox must fail closed")
 	}
 }

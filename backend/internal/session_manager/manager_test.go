@@ -1946,14 +1946,14 @@ func TestSpawn_ResolvesProjectConfig(t *testing.T) {
 		t.Fatalf("launch model = %q, want request model override", agent.lastConfig.Model)
 	}
 
-	// A project with no stored config defaults new sessions to Auto permissions.
+	// A Codex project with no stored config uses the safe default.
 	st.projects["bare"] = domain.ProjectRecord{ID: "bare"}
 	agent.lastConfig = ports.AgentConfig{Model: "stale"}
 	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "bare", Kind: domain.KindWorker, Harness: domain.HarnessCodex}); err != nil {
 		t.Fatal(err)
 	}
-	if agent.lastConfig != (ports.AgentConfig{Permissions: ports.PermissionModeAuto}) {
-		t.Fatalf("launch config = %#v, want Auto permissions for project without config", agent.lastConfig)
+	if agent.lastConfig != (ports.AgentConfig{Permissions: ports.PermissionModeDefault}) {
+		t.Fatalf("launch config = %#v, want default permissions for project without config", agent.lastConfig)
 	}
 	if got := ws.lastCfg.BaseBranch; got != "" {
 		t.Fatalf("automatic workspace base branch = %q, want empty for adapter inference", got)
@@ -2203,7 +2203,7 @@ func TestSpawn_OrchestratorPermissionCeiling(t *testing.T) {
 		{"default auto blocks bypass when project and parent are unset", "", "", domain.PermissionModeBypassPermissions, true, "", ""},
 		{"parent auto allows equal when project is unset", "", domain.PermissionModeAuto, domain.PermissionModeAuto, false, domain.PermissionModeAuto, ""},
 		{"parent mode fills an unset request", "", domain.PermissionModeAcceptEdits, "", false, domain.PermissionModeAcceptEdits, ""},
-		{"Codex's default is full access", "", domain.PermissionModeDefault, "", true, "", domain.HarnessCodex},
+		{"Codex default respects parent ceiling", "", domain.PermissionModeDefault, "", false, domain.PermissionModeDefault, domain.HarnessCodex},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st, rt, _ := newManager()

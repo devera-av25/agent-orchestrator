@@ -1,0 +1,9 @@
+# Local Codex security baseline
+
+This fork starts from the validated upstream revision fcf980be2df0217d4c46dd433377eefaef383d8d.
+
+The local Codex Chat app-server and terminal launch paths use `workspace-write` with `on-request` approval and a user reviewer for omitted/default and accept-edits policies. Explicit Auto keeps workspace-write with the provider's auto reviewer; explicit bypass-permissions retains full access with no approvals. Unknown permissions must not select bypass. Read-only and no-file-edit postures stay constrained. Project defaults and session inheritance use the existing AO permission ceilings; saving a Codex default no longer converts it to bypass.
+
+This is not a sandbox implementation or a production security certification. The native Codex provider enforces the actual sandbox. Local Git worktrees alone are not security boundaries. A native denial test in a disposable workspace is required before deployment (deny an out-of-worktree write, confirm the sentinel remains unchanged, repeat on resume and terminal launch). Never use real user data or production credentials for the probe.
+
+Existing persisted explicit bypass settings, full-access sessions and old project configs must be reviewed before importing them; older releases saved Codex default as bypass and the stored value does not prove intentional user consent. Start with fresh AO data; do not resume pre-hardening native sessions. Keep upstream cloud control-plane behavior separate from this local fork. No live Claude validation is required for the Codex-first scope. Upgrade and release workflows, native hook trust, local daemon access, agent tool grants, subscription/account handling, transitive dependencies and estimated-vs-billed cost display are separate hardening gates. No new dependencies are introduced here.

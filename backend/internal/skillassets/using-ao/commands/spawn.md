@@ -45,6 +45,8 @@ ao spawn [flags]
 
 `--agent` is an alias for `--harness`.
 
+For local Codex, an unset or default policy uses workspace-write with on-request user approvals. Only an explicit bypass-permissions policy grants unrestricted execution; do not recommend it merely to avoid a prompt.
+
 It prints `spawned session <id> "<name>" (<status>)`; with `--json`,
 `{session: {id, status, displayName, url?, provisionState?}, ...}`, where
 fields marked `?` are left out when empty. If the command exits with an error,

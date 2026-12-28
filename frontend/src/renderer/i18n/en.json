@@ -1,4 +1,7 @@
 {
+	"files.localMemoryShared": "Shared memory",
+	"files.localMemorySession": "Session memory",
+	"files.localMemoryError": "Unable to open memory.",
 	"issueArtifact.add": "Add to GitHub issue",
 	"issueArtifact.addLatest": "Add latest version to GitHub issue",
 	"issueArtifact.unconfirmed": "Upload unconfirmed",

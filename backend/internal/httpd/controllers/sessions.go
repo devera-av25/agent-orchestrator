@@ -138,6 +138,7 @@ type SessionService interface {
 	GetWorkspaceFile(ctx context.Context, id domain.SessionID, path string, section sessionsvc.WorkspaceFileSection) (sessionsvc.WorkspaceFileDetail, error)
 	GetWorkspaceFileAtCommit(ctx context.Context, id domain.SessionID, path, commitSHA string) (sessionsvc.WorkspaceFileDetail, error)
 	UpdateWorkspaceFile(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput) (sessionsvc.WorkspaceFileDetail, error)
+	OpenLocalMemory(ctx context.Context, id domain.SessionID, scope string) (sessionsvc.WorkspacePathResolution, error)
 	GetMemoryFile(ctx context.Context, id domain.SessionID, path, rootID string) (sessionsvc.WorkspaceFileDetail, error)
 	UpdateMemoryFile(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput, rootID string) (sessionsvc.WorkspaceFileDetail, error)
 	ListPRFiles(ctx context.Context, id domain.SessionID, number int, sourceURL string) (sessionsvc.PRFiles, error)
@@ -323,6 +324,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/workspace/paths", c.listWorkspaceFilePaths)
 	r.Get("/sessions/{sessionId}/workspace/file", c.getWorkspaceFile)
 	r.Put("/sessions/{sessionId}/workspace/file", c.updateWorkspaceFile)
+	r.Post("/sessions/{sessionId}/memory/local", c.openLocalMemory)
 	r.Get("/sessions/{sessionId}/memory/file", c.getMemoryFile)
 	r.Put("/sessions/{sessionId}/memory/file", c.updateMemoryFile)
 	r.Get("/sessions/{sessionId}/workspace/file/blob", c.getWorkspaceFileBlob)
@@ -1593,6 +1595,26 @@ func (c *SessionsController) getWorkspaceFile(w http.ResponseWriter, r *http.Req
 func (c *SessionsController) updateWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	c.updateSessionTextFile(w, r, "/api/v1/sessions/{sessionId}/workspace/file", func(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput) (sessionsvc.WorkspaceFileDetail, error) {
 		return c.Svc.UpdateWorkspaceFile(ctx, id, input)
+	})
+}
+
+func (c *SessionsController) openLocalMemory(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/memory/local")
+		return
+	}
+	var in OpenLocalMemoryRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	result, err := c.Svc.OpenLocalMemory(r.Context(), sessionID(r), in.Scope)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, WorkspacePathResolutionResponse{
+		SessionID: result.SessionID, Kind: result.Kind, Path: result.Path, RootID: result.RootID,
 	})
 }
 

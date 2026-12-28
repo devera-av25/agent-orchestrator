@@ -37,6 +37,12 @@ func TestLANControlBlockMarksRequestContext(t *testing.T) {
 	if recorder.Code != http.StatusNoContent || !seenLAN {
 		t.Fatalf("status=%d seenLAN=%v", recorder.Code, seenLAN)
 	}
+	seenLAN = false
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/ao-1/memory/local", nil))
+	if recorder.Code != http.StatusNotFound || seenLAN {
+		t.Fatalf("local memory provision must stay off LAN: status=%d reached router=%v", recorder.Code, seenLAN)
+	}
 }
 
 func TestMobileLANRejectsReassignedAddressWithSamePassword(t *testing.T) {

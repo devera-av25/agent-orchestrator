@@ -18125,6 +18125,57 @@ paths:
         directory
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/memory/local:
+    post:
+      operationId: openLocalMemory
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenLocalMemoryRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspacePathResolutionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Open or create the local project or session memory note
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/merge-policy:
     patch:
       operationId: setSessionMergePolicy
@@ -35843,6 +35894,16 @@ components:
       required:
       - operation
       - shellTerminal
+      type: object
+    OpenLocalMemoryRequest:
+      properties:
+        scope:
+          enum:
+          - shared
+          - session
+          type: string
+      required:
+      - scope
       type: object
     OpenSessionDeviceRequest:
       properties:

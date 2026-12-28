@@ -796,6 +796,10 @@ func (f *fakeSessionService) UpdateWorkspaceFile(_ context.Context, id domain.Se
 	return file, f.workspaceErr
 }
 
+func (f *fakeSessionService) OpenLocalMemory(_ context.Context, id domain.SessionID, _ string) (sessionsvc.WorkspacePathResolution, error) {
+	return sessionsvc.WorkspacePathResolution{SessionID: id, Kind: sessionsvc.WorkspacePathKindMemory, Path: "MEMORY.md", RootID: "local-memory"}, f.workspaceErr
+}
+
 func (f *fakeSessionService) GetMemoryFile(ctx context.Context, id domain.SessionID, path, _ string) (sessionsvc.WorkspaceFileDetail, error) {
 	return f.GetWorkspaceFile(ctx, id, path, "")
 }

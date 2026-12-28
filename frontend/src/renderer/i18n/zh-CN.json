@@ -1,4 +1,7 @@
 {
+	"files.localMemoryShared": "共享记忆",
+	"files.localMemorySession": "会话记忆",
+	"files.localMemoryError": "无法打开记忆。",
 	"issueArtifact.add": "添加到 GitHub 议题",
 	"issueArtifact.addLatest": "将最新版本添加到 GitHub 议题",
 	"issueArtifact.unconfirmed": "上传结果未确认",

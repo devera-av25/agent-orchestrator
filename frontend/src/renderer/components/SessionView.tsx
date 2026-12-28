@@ -2315,7 +2315,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						onClose={() => closeCenterFile(path)}
 						path={centerFileRequestsBySession[uiSessionId]?.[path]?.path ?? path}
 						sourceLabel={
-							centerFileRequestsBySession[uiSessionId]?.[path]?.source?.kind === "snapshot"
+							(centerFileRequestsBySession[uiSessionId]?.[path]?.source?.kind === "snapshot" || centerFileRequestsBySession[uiSessionId]?.[path]?.source?.kind === "memory")
 								? (centerFileRequestsBySession[uiSessionId]?.[path]?.source as { label?: string })?.label
 								: undefined
 						}
@@ -2876,7 +2876,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			if (key.startsWith("file:")) {
 				const path = key.slice("file:".length);
 				const request = centerFileRequestsBySession[uiSessionId]?.[path];
-				const sourceLabel = request?.source?.kind === "snapshot" ? (request.source as { label?: string }).label : undefined;
+				const sourceLabel = (request?.source?.kind === "snapshot" || request?.source?.kind === "memory") ? (request.source as { label?: string }).label : undefined;
 				const name = `${(request?.path ?? path).split("/").pop() || path}${sourceLabel ? ` · ${sourceLabel}` : ""}`;
 				return { key, onSelect, onClose, label: name, icon: <WorkspaceEntryIcon className="size-icon-sm shrink-0" kind="file" name={name} /> };
 			}

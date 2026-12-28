@@ -1,4 +1,7 @@
 {
+	"files.localMemoryShared": "Gemeinsames Gedächtnis",
+	"files.localMemorySession": "Sitzungsgedächtnis",
+	"files.localMemoryError": "Gedächtnis konnte nicht geöffnet werden.",
 	"issueArtifact.add": "Zu GitHub-Issue hinzufügen",
 	"issueArtifact.addLatest": "Neueste Version zum GitHub-Issue hinzufügen",
 	"issueArtifact.unconfirmed": "Upload unbestätigt",

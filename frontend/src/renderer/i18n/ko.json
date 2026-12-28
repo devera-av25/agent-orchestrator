@@ -1,4 +1,7 @@
 {
+	"files.localMemoryShared": "공유 메모리",
+	"files.localMemorySession": "세션 메모리",
+	"files.localMemoryError": "메모리를 열 수 없습니다.",
 	"issueArtifact.add": "GitHub 이슈에 추가",
 	"issueArtifact.addLatest": "최신 버전을 GitHub 이슈에 추가",
 	"issueArtifact.unconfirmed": "업로드 확인 불가",

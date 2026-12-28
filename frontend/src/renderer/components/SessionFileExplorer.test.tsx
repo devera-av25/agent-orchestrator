@@ -134,6 +134,24 @@ describe("SessionFileExplorer", () => {
 		hostBGetMock.mockReset();
 	});
 
+	it("opens local shared and individual memory using their distinct native editor roots", async () => {
+		const onOpenFile = vi.fn();
+		const session = { id: "sess-1", workspaceId: "project-1" } as WorkspaceSession;
+		postMock.mockResolvedValueOnce({ data: { kind: "memory", path: "MEMORY.md", rootId: "shared" } });
+		postMock.mockResolvedValueOnce({ data: { kind: "memory", path: "MEMORY.md", rootId: "individual" } });
+		renderWithQuery(<SessionFileExplorer session={session} sessionId={session.id} onOpenFile={onOpenFile} />);
+		await userEvent.click(screen.getByRole("button", { name: "Shared memory" }));
+		await waitFor(() => expect(onOpenFile).toHaveBeenCalledWith("MEMORY.md", { source: { kind: "memory", rootId: "shared", label: "Shared memory" }, center: true, editing: true, mode: "file" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/memory/local", {
+			params: { path: { sessionId: session.id } }, body: { scope: "shared" },
+		});
+		await userEvent.click(screen.getByRole("button", { name: "Session memory" }));
+		await waitFor(() => expect(onOpenFile).toHaveBeenCalledWith("MEMORY.md", { source: { kind: "memory", rootId: "individual", label: "Session memory" }, center: true, editing: true, mode: "file" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/memory/local", {
+			params: { path: { sessionId: session.id } }, body: { scope: "session" },
+		});
+	});
+
 	it("waits for a starting session's worktree instead of reading it and showing an error", () => {
 		renderWithQuery(<SessionFileExplorer sessionId="starting-session" workspacePending />);
 		expect(screen.getByText("Setting up this session's workspace…")).toBeTruthy();

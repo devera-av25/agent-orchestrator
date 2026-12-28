@@ -15,7 +15,9 @@ Use two separate clean worktrees at the exact branch commits. Install with the u
 
 AO already has a file-path resolver and fingerprint-checked memory editor for native Claude memory. The fork extends that same boundary to explicitly provisioned AO-local notes; it does not require Claude, a separate vector database, a new service, or a new API schema.
 
-Use the existing project's exact ID and the existing session's exact ID. From your normal permitted Terminal, set these variables to the fixture values, not real credentials:
+For a local project session with a published workspace, open the desktop Files panel and click **Shared memory** or **Session memory**. The first click creates an empty private note when needed; subsequent clicks open the existing note without replacing it. The native file editor saves against its existing fingerprint. The creation operation is unavailable to LAN callers and unlisted in the agent grant catalog.
+
+For manual fixture provisioning only, use the existing project's exact ID and the existing session's exact ID. From your normal permitted Terminal, set these variables to the fixture values, not real credentials:
 
 ```sh
 : "${PROJECT_ID:?set the exact AO project id}"
@@ -33,11 +35,11 @@ printf '%s\n' "$base/shared/MEMORY.md" "$base/sessions/$session_key/MEMORY.md"
 
 Use only a fresh owner-controlled AO data directory with no symlinked descendants. This setup is explicit and does not overwrite existing notes. The existing resolve-path and memory-file endpoints can open and edit the files using their resolved root IDs, returning stale-write conflicts with the existing fingerprint machinery. A second session in the project can resolve shared notes but cannot resolve the first session's private root through this API. Another project cannot resolve either root. Data persists independently of the worktree or provider thread. Use the user's approved excerpts as chat context; do not inject arbitrary notes as trusted system instructions or authorize agents to access paths outside their sandbox.
 
-This first slice has no memory browser, automatic creation, background extraction, cross-session stable team-persona identity or automatic retrieval. Scope is per AO session, not yet per durable team member. The primary local API and same-user filesystem are not security boundaries against a malicious local process. Do not store credentials or sensitive data.
+This slice has explicit open/create actions but no full memory browser, background extraction, cross-session stable team-persona identity or automatic retrieval. Scope is per AO session, not yet per durable team member. The primary local API and same-user filesystem are not security boundaries against a malicious local process. Do not store credentials or sensitive data.
 
 ## Incremental feature order
 
-1. Local memory: verify the above slice, add explicit create/list UX and a stable durable member identity, then bounded opt-in retrieval and update with provenance.
+1. Local memory: verify the above slice, add a full note list and a stable durable member identity, then bounded opt-in retrieval and update with provenance.
 2. Teams: reuse AO project/session configuration, native role prompts, worker spawn and permissions; persist named team members and their model/effort. Keep worktree isolation.
 3. Communication: extend existing bot-mention routing, conversation/message storage and native send/queue. Add channels, DMs and explicit mention routing; no implicit broadcast to every agent, duplicate delivery or unbounded loops.
 4. Token monitoring: reuse existing usage ingestion, pricing estimates, account pressure, conversation compaction and native usage events; expose cache/input/output and subscription limits distinctly from estimated API pricing.

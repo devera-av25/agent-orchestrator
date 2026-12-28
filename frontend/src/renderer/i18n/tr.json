@@ -1,4 +1,7 @@
 {
+	"files.localMemoryShared": "Paylaşılan bellek",
+	"files.localMemorySession": "Oturum belleği",
+	"files.localMemoryError": "Bellek açılamadı.",
 	"artifacts.find.label": "Çıktıda ara",
 	"artifacts.find.partial": "Arama tamamlanmadı. Bazı içeriklere erişilemiyor veya içerik önizleme boyutu sınırını aşıyor.",
 	"artifacts.find.unavailable": "Bu çıktı görünümünde arama kullanılamıyor.",

@@ -227,6 +227,20 @@ func TestLocalMemoryScopes(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
+	opened, err := svc.OpenLocalMemory(ctx, "ao-2", "session")
+	if err != nil || opened.Kind != WorkspacePathKindMemory || opened.RootID == "" {
+		t.Fatalf("provision session note: %+v %v", opened, err)
+	}
+	created, err := svc.GetMemoryFile(ctx, "ao-2", opened.Path, opened.RootID)
+	if err != nil || created.Content != "" || !created.Editable {
+		t.Fatalf("new note: %+v %v", created, err)
+	}
+	if _, err := svc.OpenLocalMemory(ctx, "ao-1", "../escape"); err == nil {
+		t.Fatal("invalid scope accepted")
+	}
+	if _, err := svc.OpenLocalMemory(ctx, "ao-2", "shared"); err != nil {
+		t.Fatal(err)
+	}
 	first, err := svc.ResolveWorkspacePath(ctx, "ao-1", filepath.Join(private, "MEMORY.md"))
 	if err != nil || first.Kind != WorkspacePathKindMemory {
 		t.Fatalf("own memory: %+v %v", first, err)
@@ -249,6 +263,9 @@ func TestLocalMemoryScopes(t *testing.T) {
 		Path: "MEMORY.md", Content: "shared update", ExpectedFileFingerprint: sharedNote.FileFingerprint,
 	}, sharedRes.RootID)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.OpenLocalMemory(ctx, "ao-2", "shared"); err != nil {
 		t.Fatal(err)
 	}
 	reopened := &Service{store: store, dataDir: svc.dataDir}
@@ -282,5 +299,8 @@ func TestLocalMemoryScopes(t *testing.T) {
 	}
 	if _, err := svc.GetMemoryFile(ctx, "ao-1", "MEMORY.md", first.RootID); err == nil {
 		t.Fatal("symlink root accepted")
+	}
+	if _, err := svc.OpenLocalMemory(ctx, "ao-1", "session"); err == nil {
+		t.Fatal("symlink root provisioned")
 	}
 }

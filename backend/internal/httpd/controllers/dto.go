@@ -611,6 +611,10 @@ type WorkspaceResolveQuery struct {
 	Path string `query:"path" required:"true" description:"Absolute or workspace-relative file path to classify."`
 }
 
+type OpenLocalMemoryRequest struct {
+	Scope string `json:"scope" enum:"shared,session"`
+}
+
 // MemoryFileQuery is the query string accepted by GET /api/v1/sessions/{sessionId}/memory/file.
 type MemoryFileQuery struct {
 	Path   string `query:"path" required:"true" description:"Memory-relative file path to read."`

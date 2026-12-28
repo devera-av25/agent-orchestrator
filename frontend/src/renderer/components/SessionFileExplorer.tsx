@@ -1,7 +1,7 @@
 import { annotationSource, branchKey } from "../lib/files-review-selection";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
 	Folders,
@@ -17,6 +17,7 @@ import {
 	Search,
 } from "@/components/app-icons";
 import {
+	openLocalMemory,
 	sessionSourceFileQueryOptions,
 	sessionWorkspaceFilesQueryOptions,
 	clearMissingWorkspace,
@@ -51,7 +52,7 @@ import { WorkspaceReviewPane } from "./diffs/WorkspaceReviewPane";
 import { ReviewChangesMenu } from "./diffs/ReviewChangesMenu";
 import { ReviewBranchMenu } from "./diffs/ReviewBranchMenu";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isSvgPath } from "../lib/image-files";
 import type { ProjectKind } from "../types/workspace";
 
@@ -95,6 +96,25 @@ export function SessionFileExplorer({ workspacePending = false, ...props }: Sess
 	const { t } = useTranslation();
 	if (workspacePending) return <PanelMessage>{t("files.workspacePending")}</PanelMessage>;
 	return <SessionFileExplorerContent {...props} />;
+}
+
+function LocalMemoryActions({ sessionId, onOpenFile }: { sessionId: string; onOpenFile: NonNullable<SessionFileExplorerProps["onOpenFile"]> }) {
+	const { t } = useTranslation();
+	const memory = useMutation({
+		mutationFn: (scope: "shared" | "session") => openLocalMemory(sessionId, scope),
+	});
+	const open = (scope: "shared" | "session") => memory.mutate(scope, {
+		onSuccess: ({ path, rootId }) => onOpenFile(path, { source: { kind: "memory", rootId, label: t(scope === "shared" ? "files.localMemoryShared" : "files.localMemorySession") }, center: true, editing: true, mode: "file" }),
+	});
+	return (
+		<div className="shrink-0 border-b border-border px-3 py-1">
+			<div className="flex flex-wrap gap-1">
+				<Button disabled={memory.isPending} onClick={() => open("shared")} size="sm" type="button" variant="ghost">{t("files.localMemoryShared")}</Button>
+				<Button disabled={memory.isPending} onClick={() => open("session")} size="sm" type="button" variant="ghost">{t("files.localMemorySession")}</Button>
+			</div>
+			{memory.isError ? <p role="alert" className="text-caption text-destructive">{t("files.localMemoryError")}</p> : null}
+		</div>
+	);
 }
 
 function SessionFileExplorerContent({
@@ -553,6 +573,7 @@ function SessionFileExplorerContent({
 			) : null}
 			{/* The branch already shows in its picker; this row only appears to
 			    explain an automatic fall back to the checked-out branch. */}
+			{session && onOpenFile && (!hostId || hostId === LOCAL_HOST) ? <LocalMemoryActions key={sessionId} sessionId={sessionId} onOpenFile={onOpenFile} /> : null}
 			{review.notice ? (
 				<p className="shrink-0 border-b border-border px-3 py-1 text-caption text-muted-foreground" role="status">
 					{review.notice}

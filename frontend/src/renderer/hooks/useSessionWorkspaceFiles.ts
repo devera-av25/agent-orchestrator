@@ -80,7 +80,7 @@ export type FilesSource =
  | { kind: "snapshot"; view?: WorkspaceViewParams; commitShas?: readonly string[]; label: string }
 	| { kind: "pull_request"; number: number; url: string; label: string; snapshot?: string }
 	/** Session or project agent memory file (e.g. Claude Code memory/*.md). */
-	| { kind: "memory"; rootId?: string }
+	| { kind: "memory"; rootId?: string; label?: string }
 	/** Local file outside the session workspace, read read-only through desktop IPC. */
 	| { kind: "local" }
 	/**
@@ -904,6 +904,16 @@ export async function updateSessionWorkspaceFile({
 	if (error) throw apiErrorException(error, "Unable to save workspace file");
 	if (!data) throw new Error("Unable to save workspace file");
 	return data as WorkspaceFileDetail;
+}
+
+export async function openLocalMemory(sessionId: string, scope: "shared" | "session") {
+	const { data, error } = await clientForSessionHost().POST("/api/v1/sessions/{sessionId}/memory/local", {
+		params: { path: { sessionId } },
+		body: { scope },
+	});
+	if (error) throw apiErrorException(error, "Unable to open local memory");
+	if (!data?.rootId || data.kind !== "memory") throw new Error("Local memory root unavailable");
+	return { path: data.path, rootId: data.rootId };
 }
 
 export async function updateSessionMemoryFile({

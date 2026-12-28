@@ -1,4 +1,7 @@
 {
+	"files.localMemoryShared": "Общая память",
+	"files.localMemorySession": "Память сеанса",
+	"files.localMemoryError": "Не удалось открыть память.",
 	"issueArtifact.add": "Добавить в задачу GitHub",
 	"issueArtifact.addLatest": "Добавить последнюю версию в задачу GitHub",
 	"issueArtifact.unconfirmed": "Загрузка не подтверждена",

@@ -154,16 +154,72 @@ func memoryScopeKey(id string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func localMemorySegments(rec domain.SessionRecord, scope string) []string {
+	base := []string{"local-memory", "projects", memoryScopeKey(string(rec.ProjectID))}
+	if scope == "shared" {
+		return append(base, "shared")
+	}
+	return append(base, "sessions", memoryScopeKey(string(rec.ID)))
+}
+
+func (s *Service) OpenLocalMemory(ctx context.Context, id domain.SessionID, scope string) (WorkspacePathResolution, error) {
+	if scope != "shared" && scope != "session" {
+		return WorkspacePathResolution{}, apierr.Invalid("INVALID_MEMORY_SCOPE", "Memory scope must be shared or session", nil)
+	}
+	rec, err := s.sessionWorkspaceRecord(ctx, id)
+	if err != nil {
+		return WorkspacePathResolution{}, err
+	}
+	_, ok, err := s.sessionProject(ctx, rec)
+	if err != nil {
+		return WorkspacePathResolution{}, err
+	}
+	if !ok || !filepath.IsAbs(s.dataDir) || rec.ProjectID == "" {
+		return WorkspacePathResolution{}, apierr.NotFound("MEMORY_PROJECT_NOT_FOUND", "Local project memory is not available")
+	}
+	s.workspaceEditsMu.Lock()
+	defer s.workspaceEditsMu.Unlock()
+
+	root, err := os.OpenRoot(s.dataDir)
+	if err != nil {
+		return WorkspacePathResolution{}, errors.Errorf("open AO data directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	rel := ""
+	for _, segment := range localMemorySegments(rec, scope) {
+		rel = filepath.Join(rel, segment)
+		if err := root.Mkdir(rel, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return WorkspacePathResolution{}, errors.Errorf("create local memory directory: %w", err)
+		}
+		info, err := root.Lstat(rel)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return WorkspacePathResolution{}, apierr.Invalid("INVALID_WORKSPACE_PATH", "Invalid local memory directory", nil)
+		}
+	}
+	name := "MEMORY.md"
+	note := filepath.Join(rel, name)
+	file, err := root.OpenFile(note, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		if err := file.Close(); err != nil {
+			return WorkspacePathResolution{}, errors.Errorf("close local memory note: %w", err)
+		}
+	} else if !errors.Is(err, fs.ErrExist) {
+		return WorkspacePathResolution{}, errors.Errorf("create local memory note: %w", err)
+	}
+	info, err := root.Lstat(note)
+	if err != nil || !info.Mode().IsRegular() {
+		return WorkspacePathResolution{}, apierr.Invalid("INVALID_WORKSPACE_PATH", "Invalid local memory note", nil)
+	}
+	return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindMemory, Path: name, RootID: memoryRootID(filepath.Join(s.dataDir, rel))}, nil
+}
+
 func (s *Service) localMemoryRoots(rec domain.SessionRecord) []memoryRoot {
 	if !filepath.IsAbs(s.dataDir) || rec.ProjectID == "" || rec.ID == "" {
 		return nil
 	}
-	projectKey := memoryScopeKey(string(rec.ProjectID))
 	var roots []memoryRoot
-	for _, segments := range [][]string{
-		{"local-memory", "projects", projectKey, "shared"},
-		{"local-memory", "projects", projectKey, "sessions", memoryScopeKey(string(rec.ID))},
-	} {
+	for _, scope := range []string{"shared", "session"} {
+		segments := localMemorySegments(rec, scope)
 		dir := s.dataDir
 		valid := true
 		for _, segment := range segments {

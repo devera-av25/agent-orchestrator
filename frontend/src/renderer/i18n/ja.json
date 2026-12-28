@@ -1,4 +1,7 @@
 {
+	"files.localMemoryShared": "共有メモリ",
+	"files.localMemorySession": "セッションメモリ",
+	"files.localMemoryError": "メモリを開けませんでした。",
 	"issueArtifact.add": "GitHub Issue に追加",
 	"issueArtifact.addLatest": "最新版を GitHub Issue に追加",
 	"issueArtifact.unconfirmed": "アップロードを確認できませんでした",

@@ -156,7 +156,7 @@ const EXPECTED_NOISE = /^(?:AbortError|net::ERR_NETWORK_CHANGED|net::ERR_INTERNE
 const DRAIN_TIMEOUT_MS = 2_000;
 const DEBUG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Electron main's own bundles. Any install path before .vite/build is dropped.
-const MAIN_BUNDLE = /[\\/]\.vite[\\/]build[\\/]([A-Za-z0-9_][A-Za-z0-9_.-]{0,80}\.js)$/;
+const MAIN_BUNDLE = /[\\/]\.vite[\\/]build[\\/]([A-Za-z0-9_][A-Za-z0-9_.-]{0,80}\.(?:cjs|js))$/;
 
 // The app-relative URL Sentry matches against an uploaded source map's debug
 // ID: app://renderer/assets/... for the renderer, app:///.vite/build/... for main.

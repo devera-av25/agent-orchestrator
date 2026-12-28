@@ -938,17 +938,17 @@ describe("Electron main error sampling and budget", () => {
 		expect(sanitizeRendererCapture({ consentGeneration: "g", kind: "exception", message: "m", exception: { type: "Error", frames: [{ function: "renderer_frame", filename: "assets/x-BjAotn5p.js", debug_id: "not-a-uuid" }] } })?.exception?.frames).toEqual([{ function: "renderer_frame", filename: "assets/x-BjAotn5p.js" }]);
 	});
 
-	it("maps main bundle frames and debug images to app URLs without install paths", async () => {
+	it.each(["js", "cjs"])("maps main %s bundle frames and debug images to app URLs without install paths", async (ext) => {
 		const debugId = "0a1f4c2e-1b3d-4e5f-9a6b-7c8d9e0f1a2b";
-		const bundle = "/Users/alice/Applications/Orchestrator.app/Contents/Resources/app.asar/.vite/build/main.js";
+		const bundle = `/Users/alice/Applications/Orchestrator.app/Contents/Resources/app.asar/.vite/build/main.${ext}`;
 		await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
 		const event = beforeSendOf()({
 			type: undefined,
 			exception: { values: [{ type: "TypeError", value: "private", stacktrace: { frames: [{ function: "startDaemon", filename: bundle, lineno: 10, colno: 2 }, { function: "x", filename: "/Users/alice/other.js", lineno: 1 }] } }] },
 			debug_meta: { images: [{ type: "sourcemap", code_file: bundle, debug_id: debugId }, { type: "sourcemap", code_file: "/Users/alice/other.js", debug_id: debugId }] },
 		});
-		expect(event?.exception?.values?.[0]?.stacktrace?.frames?.[0]).toMatchObject({ function: "startDaemon", abs_path: "app:///.vite/build/main.js" });
-		expect(event?.debug_meta?.images).toEqual([{ type: "sourcemap", code_file: "app:///.vite/build/main.js", debug_id: debugId }]);
+		expect(event?.exception?.values?.[0]?.stacktrace?.frames?.[0]).toMatchObject({ function: "startDaemon", abs_path: `app:///.vite/build/main.${ext}` });
+		expect(event?.debug_meta?.images).toEqual([{ type: "sourcemap", code_file: `app:///.vite/build/main.${ext}`, debug_id: debugId }]);
 		expect(event?.platform).toBe("node");
 		const handled = beforeSendOf()({ type: undefined, platform: "node", exception: { values: [{ type: "Error" }] }, tags: { "ao.origin": "main_handled", "ao.category": "daemon", "ao.reason": "spawn_failed" } });
 		expect(handled).toMatchObject({ message: "Electron main daemon failure (spawn_failed)", platform: "node" });

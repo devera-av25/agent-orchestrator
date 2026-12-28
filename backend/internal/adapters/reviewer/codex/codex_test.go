@@ -165,7 +165,7 @@ func TestReviewCommandKeepsSystemPromptFileOptionPair(t *testing.T) {
 	if idx <= 0 || got.Argv[idx-1] != "-c" {
 		t.Fatalf("model_instructions_file option split from -c: %q", got.Argv)
 	}
-	if sandbox := slices.Index(got.Argv, "--sandbox"); sandbox < 0 || sandbox+1 >= len(got.Argv) || got.Argv[sandbox+1] != "read-only" {
+	if sandbox := slices.Index(got.Argv, "--sandbox"); sandbox < 0 || sandbox+1 >= len(got.Argv) || got.Argv[sandbox+1] != "read-only" || slices.Contains(got.Argv[sandbox+2:], "--sandbox") {
 		t.Fatalf("read-only sandbox missing from review command: %q", got.Argv)
 	}
 }
@@ -218,7 +218,7 @@ func TestReviewRestoreCommand(t *testing.T) {
 				t.Fatalf("review task missing from resume command: %q", got.Argv)
 			}
 			sandbox := slices.Index(options, "--sandbox")
-			if sandbox < 0 || sandbox+1 >= len(options) || options[sandbox+1] != "read-only" {
+			if sandbox < 0 || sandbox+1 >= len(options) || options[sandbox+1] != "read-only" || slices.Contains(options[sandbox+2:], "--sandbox") {
 				t.Fatalf("read-only sandbox missing from resume options: %q", options)
 			}
 			if !slices.Contains(options, nativeID) {

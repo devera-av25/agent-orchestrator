@@ -60,7 +60,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
-	return ports.ReviewCommandSpec{Argv: insertBeforePrompt(argv, codexReadOnlyArgs(inv)...)}, nil
+	return ports.ReviewCommandSpec{Argv: readOnlyCommand(argv, inv)}, nil
 }
 
 // ReviewRestoreCommand resumes the reviewer Codex conversation captured from
@@ -70,7 +70,7 @@ func (r *Reviewer) ReviewRestoreCommand(ctx context.Context, inv ports.ReviewInv
 	if err != nil || !ok {
 		return cmd, ok, err
 	}
-	cmd.Argv = insertBeforePrompt(cmd.Argv, codexReadOnlyArgs(inv)...)
+	cmd.Argv = readOnlyCommand(cmd.Argv, inv)
 	return cmd, true, nil
 }
 
@@ -89,21 +89,20 @@ func (r *Reviewer) ReviewCancel(context.Context) (ports.ReviewCancelSpec, error)
 	}, nil
 }
 
-func insertBeforePrompt(argv []string, extra ...string) []string {
-	// Codex CLI 0.173.0+ treats everything after "--" as positional, so the
-	// options must go before the delimiter when a prompt is present.
-	for i, arg := range argv {
-		if arg == "--" {
-			out := make([]string, 0, len(argv)+len(extra))
-			out = append(out, argv[:i]...)
-			out = append(out, extra...)
+func readOnlyCommand(argv []string, inv ports.ReviewInvocation) []string {
+	out := make([]string, 0, len(argv)+12)
+	for i := 0; i < len(argv); i++ {
+		switch argv[i] {
+		case "--":
+			out = append(out, codexReadOnlyArgs(inv)...)
 			return append(out, argv[i:]...)
+		case "--sandbox":
+			i++
+		default:
+			out = append(out, argv[i])
 		}
 	}
-	// Without a prompt there is no delimiter to insert before: appending keeps
-	// trailing option/value pairs like "-c model_instructions_file=..." intact,
-	// and Codex parses options after the resume session id too.
-	return append(argv, extra...)
+	return append(out, codexReadOnlyArgs(inv)...)
 }
 
 func codexReadOnlyArgs(inv ports.ReviewInvocation) []string {

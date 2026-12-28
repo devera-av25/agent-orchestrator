@@ -684,3 +684,13 @@ func callReport(ctx context.Context, s *server, args map[string]any) (any, error
 	err := s.daemon.DoJSON(ctx, http.MethodPost, "reports", body, &out)
 	return out, err
 }
+
+func callTeamKnowledge(ctx context.Context, s *server, _ map[string]any) (any, error) {
+	caller := s.cfg.callerSession()
+	if caller == "" || strings.TrimSpace(s.cfg.SideConversationID) != "" {
+		return nil, errors.New("team_knowledge requires the owning local session")
+	}
+	var out json.RawMessage
+	err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(caller, "/team-knowledge"), nil, &out)
+	return out, err
+}

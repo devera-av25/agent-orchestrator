@@ -1505,3 +1505,16 @@ func TestSessionWaitUntilDoneRefusals(t *testing.T) {
 		t.Fatalf("isError = %v, text = %s", isError, text)
 	}
 }
+
+func TestTeamKnowledgeUsesOnlyCaller(t *testing.T) {
+	d := startFakeDaemon(t, map[string]func() (int, string){"GET /api/v1/sessions/aa-47/team-knowledge": fixed(200, `{"nodes":[],"edges":[]}`)})
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	text, isError := callTool(t, "team_knowledge", map[string]any{"sessionId": "another-session"})
+	if isError {
+		t.Fatal(text)
+	}
+	call := d.last(t, "GET", "/api/v1/sessions/aa-47/team-knowledge")
+	if call.caller != "aa-47" {
+		t.Fatalf("caller %q", call.caller)
+	}
+}

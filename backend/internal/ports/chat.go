@@ -675,6 +675,8 @@ const (
 // which is what makes this additive — a caller that sets nothing behaves exactly
 // as before.
 type ChatTurnSettings struct {
+	// ReadOnly is an internal, per-turn native sandbox restriction.
+	ReadOnly bool
 	// Model is the provider's model id, from ChatModel.ID.
 	Model string
 	// Effort is how much reasoning to spend, from ChatModel.Efforts.
@@ -693,7 +695,7 @@ type ChatTurnSettings struct {
 // IsZero reports whether nothing was chosen, so a dispatch can omit the fields
 // entirely rather than sending empty strings the provider would have to interpret.
 func (s ChatTurnSettings) IsZero() bool {
-	return s.Model == "" && s.Effort == "" && s.Approval == ""
+	return s.Model == "" && s.Effort == "" && s.Approval == "" && !s.ReadOnly
 }
 
 // ChatModel is one model the provider offers for a conversation.

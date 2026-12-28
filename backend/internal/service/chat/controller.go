@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 )
 
 const (
@@ -2603,6 +2604,12 @@ func (c *Controller) dispatch(
 		}
 	} else {
 		msg.Settings.ApprovalRevision = c.approvalRev
+	}
+	if teamidentity.IsWorkflowMessage(msg.ClientMessageID) {
+		msg.Settings.Approval = domain.PermissionModeAcceptEdits
+		msg.Settings.Fast = false
+		msg.Settings.Plan = false
+		msg.Settings.ReadOnly = teamidentity.IsReadOnlyWorkflowMessage(msg.ClientMessageID)
 	}
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()

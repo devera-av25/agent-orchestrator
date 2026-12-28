@@ -9407,6 +9407,188 @@ paths:
       summary: Speculatively create the next task's worktree
       tags:
       - projects
+  /api/v1/projects/{id}/team-workflow:
+    get:
+      operationId: getTeamWorkflow
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatTeamWorkflow'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the latest local team workflow
+      tags:
+      - conversations
+    post:
+      operationId: startTeamWorkflow
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatTeamWorkflowRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatTeamWorkflow'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Start one bounded three-agent workflow
+      tags:
+      - conversations
+  /api/v1/projects/{id}/team-workflow/cancel:
+    post:
+      operationId: cancelTeamWorkflow
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersTeamWorkflowCancelRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatTeamWorkflow'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop further workflow handoffs
+      tags:
+      - conversations
   /api/v1/projects/clone:
     post:
       operationId: cloneProject
@@ -21410,6 +21592,63 @@ paths:
         done
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/team-knowledge:
+    get:
+      operationId: getTeamKnowledge
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamidentityKnowledge'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the local team knowledge graph for the current session
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/transfer:
     get:
       operationId: getSessionTransferState
@@ -27953,6 +28192,63 @@ components:
       required:
       - agents
       type: object
+    ChatTeamWorkflow:
+      properties:
+        architect:
+          type: string
+        detail:
+          type: string
+        developer:
+          type: string
+        goal:
+          type: string
+        id:
+          type: string
+        implement:
+          type: boolean
+        reviewer:
+          type: string
+        stage:
+          type: integer
+        state:
+          type: string
+        turnIds:
+          items:
+            type: string
+          type: array
+      required:
+      - id
+      - architect
+      - developer
+      - reviewer
+      - goal
+      - implement
+      - state
+      - stage
+      - turnIds
+      type: object
+    ChatTeamWorkflowRequest:
+      properties:
+        architect:
+          type: string
+        developer:
+          type: string
+        goal:
+          type: string
+        id:
+          type: string
+        implement:
+          type: boolean
+        reviewer:
+          type: string
+      required:
+      - id
+      - architect
+      - developer
+      - reviewer
+      - goal
+      - implement
+      type: object
     CheckProviderKeyRequest:
       properties:
         secret:
@@ -31460,6 +31756,13 @@ components:
       - continued
       - preservedQueuedCount
       - settings
+      type: object
+    ControllersTeamWorkflowCancelRequest:
+      properties:
+        id:
+          type: string
+      required:
+      - id
       type: object
     ControllersUpdateClaudeInChromeRequest:
       properties:
@@ -42076,6 +42379,50 @@ components:
       - sessionIds
       - reason
       - fix
+      type: object
+    TeamidentityKnowledge:
+      properties:
+        edges:
+          items:
+            $ref: '#/components/schemas/TeamidentityKnowledgeEdge'
+          type: array
+        nodes:
+          items:
+            $ref: '#/components/schemas/TeamidentityKnowledgeNode'
+          type: array
+      required:
+      - nodes
+      - edges
+      type: object
+    TeamidentityKnowledgeEdge:
+      properties:
+        from:
+          type: string
+        relation:
+          type: string
+        to:
+          type: string
+      required:
+      - from
+      - to
+      - relation
+      type: object
+    TeamidentityKnowledgeNode:
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        label:
+          type: string
+        text:
+          type: string
+        truncated:
+          type: boolean
+      required:
+      - id
+      - kind
+      - label
       type: object
     TelemetryIdentityResponse:
       properties:

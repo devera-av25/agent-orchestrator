@@ -42,3 +42,22 @@ This preserves evidence/data, not a tested import. Do not share this archive; it
 5. Select Direct messages; send one read-only follow-up and verify it is not in group view. Open native chat to inspect the stored message and provider usage.
 6. Quit/relaunch using the same launcher; verify both identities, group/DM history and shared/individual memory notes remain. No API key, global settings, release packaging, or git pushes from test prompts.
 7. If an agent is busy, archived or changed to a different permission mode, sending from team view must be blocked. A rejected message must not start the provider; retry unchanged after lost response to recover native idempotent receipt.
+
+## Milestone 4: bounded team collaboration
+
+From the existing project team chat, select three distinct, idle, bound native Codex Chat sessions (Architect, Developer, QA). Leave **Allow implementation** unchecked for the first test; type a small read-only planning goal and start. The daemon sends at most three sequential workflow turns, sharing only the bounded previous response. The first two must end with a standalone `TEAM_HANDOFF_READY` marker to advance. The read-only stages request Codex's read-only sandbox with no shell network access. Implementation is opt-in and limited to the Developer's own worktree; QA reviews the reported local commit independently. Nothing automatically merges or pushes. Completion is not a release approval.
+
+The workflow journal is stored under the same persistent local data directory. Stop prevents further handoffs; it does not interrupt a running native turn. A daemon restart marks unfinished runs interrupted, with no automatic replay. Review native chat history before starting another run.
+
+Use the existing AO native MCP `report` tool, not a shell `ao report` command from inside the Codex sandbox. The workflow follows persisted native turn completion even if a progress report is unavailable. The new read-only MCP `team_knowledge` tool exposes the project roster, caller identity and bounded shared/own-agent/own-session memory notes. It is not an external semantic code graph, and does not expose other agents' private notes. Existing native sessions may need to reconnect/relaunch to discover refreshed MCP tool definitions. Do not disable sandboxing or change global configuration to make reports work.
+
+On macOS, quit AO normally, then from the existing checkout:
+
+```bash
+cd ~/personal-workspace/ao-local-mvp
+git switch feature/local-teams-memory
+git pull --ff-only origin feature/local-teams-memory
+./scripts/run-fork-local.sh
+```
+
+Open the existing real project and use the existing three identities; retain the data directory. Confirm subscription-only Codex and no paid API calls. Start with a task such as "Plan and review safer export folder naming. Do not modify project files." Verify exactly one native response per role, handoff attribution, read-only native policy, and persisted workflow result after a normal restart. Check `report` and `team_knowledge` using the native MCP tool list. Do not send another workflow just to repeat already successful turns.

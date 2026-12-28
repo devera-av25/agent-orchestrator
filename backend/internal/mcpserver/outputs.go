@@ -92,6 +92,7 @@ var toolOutputs = map[string]map[string]any{
 	"review_cancel":     object(map[string]any{"reviews": listOut}),
 	"automation_create": object(map[string]any{"automation": anyOut}),
 	"automation_update": object(map[string]any{"automation": anyOut}),
+	"team_knowledge":    object(map[string]any{"nodes": listOut, "edges": listOut}),
 	"report":            object(map[string]any{"id": textOut}),
 	"connector_list": object(map[string]any{
 		"connectors": listOf(object(map[string]any{

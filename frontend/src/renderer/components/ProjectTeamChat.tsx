@@ -7,6 +7,7 @@ import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
+import { ProjectTeamWorkflow } from "./ProjectTeamWorkflow";
 
 type Project = components["schemas"]["Project"];
 type Snapshot = components["schemas"]["ConversationSnapshotResponse"];
@@ -63,7 +64,7 @@ export function ProjectTeamChat({ project }: { project: Project }) {
 	const selected = recent.find((session) => session.id === target);
 	const snapshot = pages[visible.findIndex((session) => session.id === target)]?.data;
 	const memberName = (session: Session) => byID.get(session.teamMemberId ?? "")?.name ?? "";
-	const canSend = Boolean(selected && !selected.isTerminated && !selected.hibernatedAt && !byID.get(selected.teamMemberId ?? "")?.archived && snapshot?.controller === "ready" && snapshot.settings.approvalMode === "accept-edits" && !snapshot.settings.fastMode);
+	const canSend = Boolean(selected && !selected.isTerminated && !selected.hibernatedAt && !byID.get(selected.teamMemberId ?? "")?.archived && snapshot?.controller === "ready" && snapshot.settings.approvalMode === "accept-edits" && !snapshot.settings.fastMode && !snapshot.settings.planMode);
 	const clearReceipt = () => { receipt.current = undefined; setNotice(""); };
 	const choose = (id: string) => { setTarget(id); clearReceipt(); };
 	const send = async () => {
@@ -85,7 +86,9 @@ export function ProjectTeamChat({ project }: { project: Project }) {
 			setNotice(t("team.chatSendFailed"));
 		} finally { setPending(false); }
 	};
-	return <ProjectSettingsSection title={t("team.chatTitle")}>
+	return <>
+	<ProjectTeamWorkflow project={project} sessions={recent} />
+	<ProjectSettingsSection title={t("team.chatTitle")}>
 		<div className="flex flex-wrap gap-2">
 			<Button type="button" size="sm" variant={group ? "secondary" : "quiet"} disabled={pending} onClick={() => { if (!group) { setGroup(true); clearReceipt(); } }}>{t("team.group")}</Button>
 			<Button type="button" size="sm" variant={!group ? "secondary" : "quiet"} disabled={pending} onClick={() => { if (group) { setGroup(false); clearReceipt(); } }}>{t("team.direct")}</Button>
@@ -103,7 +106,7 @@ export function ProjectTeamChat({ project }: { project: Project }) {
 		{rows.length > 0 ? <div className="max-h-96 space-y-3 overflow-y-auto rounded-md border p-3">
 			{rows.map(({ session, message }) => <div key={session.id + ":" + message.id} className="space-y-1">
 				<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-					<span className="font-medium">{message.role === "user" ? t("team.you") + " → @" + memberName(session) : memberName(session)}</span>
+					<span className="font-medium">{message.role === "user" ? ((message.clientMessageId?.startsWith("ao-team-group-workflow-") || message.clientMessageId?.startsWith("ao-team-group-readonly-")) ? t("team.workflowTitle") : t("team.you")) + " → @" + memberName(session) : memberName(session)}</span>
 					<span>{new Date(message.createdAt).toLocaleString()}</span>
 					<Button size="sm" variant="quiet" type="button" onClick={() => void navigate({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: project.id, sessionId: session.id } })}>{t("team.openChat")}</Button>
 					{group && message.role === "assistant" && !message.streaming ? <Button size="sm" variant="quiet" type="button" disabled={pending} onClick={() => { setDraft((memberName(session) + ":\n" + message.text).slice(0, 4000)); choose(""); }}>{t("team.forward")}</Button> : null}
@@ -117,5 +120,6 @@ export function ProjectTeamChat({ project }: { project: Project }) {
 		{selected && !canSend ? <p className="text-sm text-muted-foreground">{t("team.chatNotReady")}</p> : null}
 		<Button type="button" disabled={!canSend || pending || !draft.trim()} onClick={() => void send()}>{t("team.send")}</Button>
 		{notice ? <p role="status" className="text-sm">{notice}</p> : null}
-	</ProjectSettingsSection>;
+	</ProjectSettingsSection>
+	</>;
 }

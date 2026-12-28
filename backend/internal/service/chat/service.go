@@ -60,6 +60,9 @@ type SessionReader interface {
 
 // Service owns the live Chat controllers.
 type Service struct {
+	teamWorkflowMu         sync.Mutex
+	teamWorkflows          map[domain.ProjectID]*teamWorkflowExecution
+	teamWorkflowStopping   bool
 	findMu                 sync.Mutex
 	findCache              map[string]cachedFind
 	store                  Store
@@ -2653,6 +2656,12 @@ func (s *Service) TerminateAll(ctx context.Context) error {
 
 // StopAll detaches every controller for daemon replacement.
 func (s *Service) StopAll(ctx context.Context) {
+	s.teamWorkflowMu.Lock()
+	s.teamWorkflowStopping = true
+	for _, job := range s.teamWorkflows {
+		job.cancel()
+	}
+	s.teamWorkflowMu.Unlock()
 	if s.sides != nil {
 		s.sides.stopAll()
 	}

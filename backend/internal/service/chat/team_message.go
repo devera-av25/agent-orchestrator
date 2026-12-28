@@ -46,9 +46,23 @@ func (s *Service) checkTeamMessage(ctx context.Context, record domain.SessionRec
 func (c *Controller) sendTeamMessage(ctx context.Context, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	settings := c.Settings()
-	if c.State() != ports.ChatControllerReady || c.busy() || settings.ApprovalMode != domain.PermissionModeAcceptEdits || settings.FastMode || c.needsEndpointRefresh() {
+	if !c.teamReady(ctx) {
 		return domain.ConversationTurn{}, ErrTeamMessageUnavailable
 	}
-	return c.sendLocked(ctx, msg, true, nil, nil, nil)
+	return c.sendLocked(ctx, msg, !teamidentity.IsWorkflowMessage(msg.ClientMessageID), nil, nil, nil)
+}
+
+func (c *Controller) teamReady(ctx context.Context) bool {
+	c.mu.Lock()
+	blocked := c.pauseDrainForSwitch || c.handoff != controllerHandoffNone
+	c.mu.Unlock()
+	if blocked {
+		return false
+	}
+	settings := c.Settings()
+	if c.State() != ports.ChatControllerReady || c.busy() || settings.ApprovalMode != domain.PermissionModeAcceptEdits || settings.FastMode || settings.PlanMode || c.needsEndpointRefresh() {
+		return false
+	}
+	_, err := c.store.NextQueuedTurn(ctx, c.conversation.ID)
+	return errors.Is(err, domain.ErrNoQueuedTurn)
 }

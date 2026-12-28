@@ -611,7 +611,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		// must not produce a second turn.
 		params["clientUserMessageId"] = msg.ClientMessageID
 	}
-	applyTurnSettings(params, msg.Settings, c.readOnly, c.noFileEdits, c.disableNetwork)
+	applyTurnSettings(params, msg.Settings, c.readOnly || msg.Settings.ReadOnly, c.noFileEdits, c.disableNetwork || msg.Settings.ReadOnly)
 	if msg.Settings.Approval != "" {
 		c.mu.Lock()
 		c.turnMode = msg.Settings.Approval

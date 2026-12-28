@@ -2851,3 +2851,30 @@ func TestDefaultTurnCannotWidenSandbox(t *testing.T) {
 		t.Fatal("unknown sandbox must fail closed")
 	}
 }
+
+func TestTeamReadOnlyTurn(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	_, err = conv.SendTurn(t.Context(), ports.ChatUserMessage{Text: "review", Settings: ports.ChatTurnSettings{Approval: ports.PermissionModeAcceptEdits, ReadOnly: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+	var params struct {
+		ApprovalPolicy string `json:"approvalPolicy"`
+		SandboxPolicy  struct {
+			Type          string `json:"type"`
+			NetworkAccess *bool  `json:"networkAccess"`
+		} `json:"sandboxPolicy"`
+	}
+	if err := json.Unmarshal(sent.Params, &params); err != nil {
+		t.Fatal(err)
+	}
+	if params.ApprovalPolicy != "never" || params.SandboxPolicy.Type != "readOnly" || params.SandboxPolicy.NetworkAccess == nil || *params.SandboxPolicy.NetworkAccess {
+		t.Fatalf("unexpected turn sandbox: %s", sent.Params)
+	}
+}

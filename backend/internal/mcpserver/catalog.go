@@ -799,6 +799,11 @@ var catalog = []catalogTool{
 		}, []string{"automationId"},
 		routeTool{method: http.MethodPatch, path: "automations/{automationId}"})),
 	{
+		name: "team_knowledge", title: "Read local team knowledge", session: true, noToken: true,
+		desc: "Returns your project's team roster and graph of shared, individual and session MEMORY.md notes. Reads only your own individual and session notes plus shared project memory. Does not contact an external knowledge graph or modify anything.",
+		call: callTeamKnowledge,
+	},
+	{
 		name: "report", title: "Report progress", act: true, ungated: true, session: true,
 		desc: "Records a report for this worker's orchestrator. Under Orchestrator V2 use done (finished), blocked (a question, or cannot proceed) " +
 			"or waiting (idle on purpose, such as for CI), each with a note; checkpoints and free-form messages are refused there. " +

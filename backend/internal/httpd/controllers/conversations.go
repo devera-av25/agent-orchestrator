@@ -131,6 +131,10 @@ type SwitchModelCatalog interface {
 
 // Register mounts the conversation routes under a session.
 func (c *ConversationsController) Register(r chi.Router) {
+	r.Get("/projects/{id}/team-workflow", c.teamWorkflow)
+	r.Post("/projects/{id}/team-workflow", c.startTeamWorkflow)
+	r.Post("/projects/{id}/team-workflow/cancel", c.cancelTeamWorkflow)
+	r.Get("/sessions/{sessionId}/team-knowledge", c.teamKnowledge)
 	r.Get("/conversations/{conversationId}/find", c.findConversation)
 	r.Get("/conversations/{conversationId}/find-window", c.findConversationWindow)
 	r.Get("/sessions/background-tasks", c.listBackgroundTasks)

@@ -3542,7 +3542,7 @@ func TestTeamMemberNativeChatUsesRoleAndSafePermission(t *testing.T) {
 	if len(chat.started) != 1 || chat.started[0].Permissions != domain.PermissionModeAcceptEdits || len(chat.turns) != 1 || len(chat.background) != 0 {
 		t.Fatalf("launch or turn count incorrect: %+v", chat)
 	}
-	if !strings.Contains(chat.started[0].SystemPrompt, "Team identity: Engineer") || !strings.Contains(chat.started[0].SystemPrompt, member.Instructions) {
+	if !strings.Contains(chat.started[0].SystemPrompt, "Team identity: Engineer") || !strings.Contains(chat.started[0].SystemPrompt, member.Instructions) || !strings.Contains(chat.started[0].SystemPrompt, "native AO MCP report") || !strings.Contains(chat.started[0].SystemPrompt, "team_knowledge") {
 		t.Fatal("native launch missing profile instructions")
 	}
 	member.Name = "Senior engineer"

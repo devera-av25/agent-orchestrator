@@ -2569,6 +2569,28 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/projects/{id}/team-workflow", id: "getTeamWorkflow", tag: "conversations",
+			summary: "Read the latest local team workflow", pathParams: []any{controllers.ProjectIDParam{}},
+			resps: []respUnit{{http.StatusOK, controllers.TeamWorkflowResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/projects/{id}/team-workflow", id: "startTeamWorkflow", tag: "conversations",
+			summary: "Start one bounded three-agent workflow", pathParams: []any{controllers.ProjectIDParam{}},
+			reqBody: controllers.TeamWorkflowStartRequest{},
+			resps:   []respUnit{{http.StatusAccepted, controllers.TeamWorkflowResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/projects/{id}/team-workflow/cancel", id: "cancelTeamWorkflow", tag: "conversations",
+			summary: "Stop further workflow handoffs", pathParams: []any{controllers.ProjectIDParam{}},
+			reqBody: controllers.TeamWorkflowCancelRequest{},
+			resps:   []respUnit{{http.StatusOK, controllers.TeamWorkflowResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/team-knowledge", id: "getTeamKnowledge", tag: "conversations",
+			summary: "Read the local team knowledge graph for the current session", pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{{http.StatusOK, controllers.TeamKnowledgeResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation", id: "getSessionConversation", tag: "conversations",
 			summary:    "Read a chat session's durable conversation",
 			pathParams: []any{controllers.SessionIDParam{}, sessionConversationSnapshotQuery{}},

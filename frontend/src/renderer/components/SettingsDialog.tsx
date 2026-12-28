@@ -1,7 +1,7 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
-import { Bot, Box, FolderGit2, GitPullRequest, KeyRound, Loader2, Lock, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
+import { Bot, Box, FolderGit2, GitPullRequest, KeyRound, Loader2, Lock, MonitorCog, ScrollText, Share2, TriangleAlert, Users, Wrench } from "@/components/app-icons";
 import { createPortal, flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
@@ -210,6 +210,7 @@ function useSettingsLayer(
 		{ id: "general", label: t("settings.project.general"), icon: MonitorCog },
 		{ id: "agents", label: t("settings.project.agents"), icon: Bot },
 	];
+	if (!remoteHostId && !isCloudProjectSettings) projectSections.push({ id: "team", label: t("team.title"), icon: Users });
 	// Scripts and environment are project settings on local and Cloud projects
 	// alike (a Cloud session's worker runs and gets them); remote hosts expose
 	// neither.
@@ -492,7 +493,7 @@ function useSettingsLayer(
 					: <ProjectEnvironmentSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
 			if (displaySettings?.scope === "project") {
-				const formSection: ProjectFormSection = activeProjectSection === "agents" || activeProjectSection === "sandbox" || activeProjectSection === "pullRequests" ? activeProjectSection : "general";
+				const formSection: ProjectFormSection = activeProjectSection === "team" || activeProjectSection === "agents" || activeProjectSection === "sandbox" || activeProjectSection === "pullRequests" ? activeProjectSection : "general";
 				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={formSection} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
 			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} byoCompute={byoCompute} selfServeBilling={selfServeBilling} signedOut={signedOut} teams={teams} notifications={notifications} apiKeys={apiKeys} secrets={secrets} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;

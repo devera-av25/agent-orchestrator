@@ -822,7 +822,8 @@ func (r SessionRecord) ControllerOwner() SessionControllerOwner {
 // plus derived display facts. None of Status, SCMStatus, or KanbanColumn is
 // persisted.
 type Session struct {
-	NeedsResume bool `json:"needsResume"`
+	TeamMemberID string `json:"teamMemberId,omitempty"`
+	NeedsResume  bool   `json:"needsResume"`
 	SessionRecord
 	// WorkspaceCleanup is a durable teardown fact for the current generation.
 	WorkspaceCleanup WorkspaceDisposition `json:"workspaceCleanup,omitempty" enum:"pending,removed,preserved_dirty,failed,not_applicable"`

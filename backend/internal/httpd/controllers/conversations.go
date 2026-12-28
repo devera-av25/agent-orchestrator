@@ -17,17 +17,20 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	sessioncaller "github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/botmention"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 )
 
@@ -1285,6 +1288,17 @@ func (c *ConversationsController) send(w http.ResponseWriter, r *http.Request) {
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
+	if teamidentity.IsTeamMessage(req.ClientMessageID) {
+		if requestscope.IsLAN(r.Context()) || sessioncaller.From(r.Context()) != "" || access.CallerFrom(r.Context()).Grant != nil {
+			envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "TEAM_MESSAGE_USER_ONLY", "Team messages must be sent by a local user", nil)
+			return
+		}
+		if len(req.BotMentions) != 0 || len(req.Attachments) != 0 || len(req.Resources) != 0 || len(req.Excerpts) != 0 || len(req.FileReferences) != 0 || req.Continuation {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "TEAM_MESSAGE_INVALID", "Team messages must contain text for one explicit recipient", nil)
+			return
+		}
+	}
+
 	_, token := relayed(r, "")
 	if token && strings.TrimSpace(req.Text) == "" {
 		req.Text = ""
@@ -1657,6 +1671,8 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 			"SESSION_MODE_MISMATCH",
 			"this session was created in Terminal UI mode and has no chat conversation", nil)
 
+	case errors.Is(err, chatsvc.ErrTeamMessageUnavailable):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "TEAM_MESSAGE_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrNoController), errors.Is(err, chatsvc.ErrNotProvisioning):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_CONTROLLER_NOT_READY",

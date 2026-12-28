@@ -9,6 +9,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	...await importOriginal<typeof import("@tanstack/react-router")>(),
 	useNavigate: () => mocks.navigate,
 }));
+vi.mock("./settings/ProjectAgentRoleControls", () => ({ AgentModelField: () => null }));
 vi.mock("../lib/api-client", () => ({ apiClient: { PUT: mocks.put, POST: mocks.post } }));
 vi.mock("../lib/created-session", () => ({ publishCreatedSession: mocks.publish }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({ workspaceQueryKeyForHost: () => ["workspaces"] }));

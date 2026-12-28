@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfork"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
@@ -2456,7 +2457,9 @@ func (s *Service) buildSession(rec domain.SessionRecord, prs []domain.PRFacts, r
 	if s.statusObserver != nil {
 		s.statusObserver(rec, status, now)
 	}
+	memberID, _ := teamidentity.Read(s.dataDir, rec.ProjectID, rec.ID, rec.CreatedAt)
 	return domain.Session{
+		TeamMemberID:               memberID,
 		SessionRecord:              rec,
 		WorkspaceCleanup:           cleanup.WorkspaceDisposition,
 		WorkspaceCleanupReportOnly: cleanup.ReportOnly,

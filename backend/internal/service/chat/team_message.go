@@ -1,0 +1,54 @@
+package chat
+
+import (
+	"context"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
+)
+
+var ErrTeamMessageUnavailable = errors.New("Choose an active, idle team Codex Chat session with Accept Edits and Fast mode off")
+
+func (s *Service) checkTeamMessage(ctx context.Context, record domain.SessionRecord, msg ports.ChatUserMessage) error {
+	if !teamidentity.ValidTeamMessage(msg.ClientMessageID) || msg.Origin != domain.MessageOriginHuman ||
+		strings.TrimSpace(msg.Text) == "" || len(msg.Text) > 16384 || len(msg.Content) != 0 || len(msg.Excerpts) != 0 || msg.Continuation || msg.AgentNote != "" || len(msg.MentionedProjectIDs) != 0 ||
+		record.Mode != domain.SessionModeChat || record.Kind != domain.KindWorker || record.Harness != domain.HarnessCodex || record.IsTerminated ||
+		record.ProvisionState.WithDefault() != domain.SessionProvisionReady ||
+		record.HibernatedAt != nil || record.CloudOrigin != nil {
+		return ErrTeamMessageUnavailable
+	}
+	id, err := teamidentity.Read(s.dataDir, record.ProjectID, record.ID, record.CreatedAt)
+	if err != nil || id == "" {
+		return ErrTeamMessageUnavailable
+	}
+	reader, ok := s.sessions.(interface {
+		GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
+	})
+	if !ok {
+		return ErrTeamMessageUnavailable
+	}
+	project, found, err := reader.GetProject(ctx, string(record.ProjectID))
+	if err != nil || !found || !project.ArchivedAt.IsZero() {
+		return ErrTeamMessageUnavailable
+	}
+	member, found := project.Config.TeamMember(id)
+	if !found || member.Archived {
+		return ErrTeamMessageUnavailable
+	}
+	return nil
+}
+
+// sendTeamMessage serializes with the native controller's other sends. It does
+// not call the service's provider wake, switch or report piggyback flows.
+func (c *Controller) sendTeamMessage(ctx context.Context, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	settings := c.Settings()
+	if c.State() != ports.ChatControllerReady || c.busy() || settings.ApprovalMode != domain.PermissionModeAcceptEdits || settings.FastMode || c.needsEndpointRefresh() {
+		return domain.ConversationTurn{}, ErrTeamMessageUnavailable
+	}
+	return c.sendLocked(ctx, msg, true, nil, nil, nil)
+}

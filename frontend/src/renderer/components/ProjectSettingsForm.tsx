@@ -34,6 +34,7 @@ import { OrchestratorLookSettings } from "./projectbots/OrchestratorLookSettings
 import { OrchestratorReposSettings } from "./projectbots/OrchestratorReposSettings";
 import { SettingsRow } from "./settings/SettingsRow";
 import { Button } from "./ui/button";
+import { ProjectTeamChat } from "./ProjectTeamChat";
 import { ProjectTeamRoster } from "./ProjectTeamRoster";
 
 type Project = components["schemas"]["Project"];
@@ -45,7 +46,7 @@ const DEFAULT_BRANCH_AUTO = "auto";
 const projectQueryKey = (id: string, hostId?: string) => hostId ? ["project", hostId, id] as const : ["project", id] as const;
 
 /** "sandbox" exists only for Cloud projects; "pullRequests" only in Orchestrator V2 settings. */
-export type ProjectSettingsSection = "general" | "agents" | "sandbox" | "pullRequests";
+export type ProjectSettingsSection = "general" | "agents" | "sandbox" | "pullRequests" | "team";
 export type ProjectSettingsSaveState = {
 	phase: "idle" | "pending" | "saving" | "saved" | "failed";
 	dirty?: boolean;
@@ -339,6 +340,10 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			}
 		}
 	};
+	if (section === "team") return !hostId && !isScratchProject ? <div className="flex flex-col gap-6">
+		<ProjectTeamRoster project={project} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} />
+		<ProjectTeamChat project={project} />
+	</div> : <p className="text-sm text-muted-foreground">{t("team.localOnly")}</p>;
 	return <>
 		<ConfirmDialog
 			open={stopPrompt !== undefined}
@@ -361,7 +366,6 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={projectId} target={hostId ? { hostId } : {}} identity={project.identity} onSaved={() => void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) })} /> : undefined}
 		repositories={asOrchestrator && workspace ? <OrchestratorReposSettings workspace={workspace} name={project.identity?.name ?? project.name} color={project.identity?.color} target={hostId ? { hostId } : {}} /> : undefined}
 		generalExtra={<>
-		{!hostId && !isScratchProject ? <ProjectTeamRoster project={project} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} /> : null}
 		{workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
 			<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>
 				<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>{t("sessionImport.menuItem")}</Button>

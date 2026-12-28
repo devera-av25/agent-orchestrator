@@ -10,6 +10,7 @@ import { publishCreatedSession } from "../lib/created-session";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { AgentModelField } from "./settings/ProjectAgentRoleControls";
 import { Textarea } from "./ui/textarea";
 
 type Project = components["schemas"]["Project"];
@@ -81,8 +82,11 @@ export function ProjectTeamRoster({ project, onSaved }: { project: Project; onSa
 		{draft ? <div className="flex flex-col gap-2">
 			<label className="text-sm">{t("team.name")}<Input maxLength={64} value={draft.name} disabled={pending} onChange={(event) => update("name", event.target.value)} /></label>
 			<label className="text-sm">{t("team.role")}<Input maxLength={128} value={draft.role} disabled={pending} onChange={(event) => update("role", event.target.value)} /></label>
-			<label className="text-sm">{t("newTask.model")}<Input maxLength={256} value={draft.model ?? ""} disabled={pending} onChange={(event) => update("model", event.target.value)} /></label>
-			<label className="text-sm">{t("settings.models.effort")}<Input maxLength={64} value={draft.effort ?? ""} disabled={pending} onChange={(event) => update("effort", event.target.value)} /></label>
+			<div className="flex flex-col gap-1">
+				<span className="text-sm">{t("newTask.model")} · {t("settings.models.effort")}</span>
+				{!pending ? <AgentModelField role="default" agentId="codex" projectId={project.id} model={draft.model ?? ""} savedModel={saved?.model} mode="" effort={draft.effort ?? ""} onModelChange={(value) => update("model", value)} onModeChange={() => {}} onEffortChange={(value) => update("effort", value)} pinCatalogDefaults /> : null}
+				<Button size="sm" variant="quiet" type="button" disabled={pending} onClick={() => setDraft((current) => current && { ...current, model: "", effort: "" })}>{t("team.useDefaults")}</Button>
+			</div>
 			<label className="text-sm">{t("settings.project.instructions")}<Textarea maxLength={8192} value={draft.instructions ?? ""} disabled={pending} onChange={(event) => update("instructions", event.target.value)} /></label>
 			<div className="flex flex-wrap gap-2">
 				<Button type="button" disabled={pending || !dirty || !draft.name.trim() || !draft.role.trim()} onClick={() => void save({ ...draft, name: draft.name.trim(), role: draft.role.trim(), model: draft.model?.trim(), effort: draft.effort?.trim() })}>{t("team.save")}</Button>

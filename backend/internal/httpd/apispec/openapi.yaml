@@ -31219,6 +31219,8 @@ components:
           - ready
           - unavailable
           type: string
+        teamMemberId:
+          type: string
         terminalGeneration:
           type: string
         terminalHandleId:
@@ -38590,6 +38592,8 @@ components:
           - checking
           - ready
           - unavailable
+          type: string
+        teamMemberId:
           type: string
         terminalHandleId:
           type: string

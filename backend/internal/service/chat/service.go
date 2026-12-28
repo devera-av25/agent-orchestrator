@@ -20,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 )
 
 // ErrNoController reports a command for a session with no live Chat controller.
@@ -1913,6 +1914,22 @@ func (s *Service) Send(
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
+	if teamidentity.IsTeamMessage(msg.ClientMessageID) {
+		if err := s.checkTeamMessage(ctx, record, msg); err != nil {
+			return domain.ConversationTurn{}, err
+		}
+		// Recover an acknowledged native receipt before requiring an idle controller.
+		if prior, found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
+			return prior, err
+		}
+		controller, err := s.Controller(id)
+		if err != nil {
+			return domain.ConversationTurn{}, ErrTeamMessageUnavailable
+		}
+		// Use the existing controller without the normal wake/switch path.
+		return controller.sendTeamMessage(ctx, msg)
+	}
+
 	if err := validateFileReferenceContent(msg, string(id)); err != nil {
 		return domain.ConversationTurn{}, err
 	}

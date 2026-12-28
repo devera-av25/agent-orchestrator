@@ -207,3 +207,80 @@ func TestResolveWorkspacePathRejectsSymlinkedMemoryRoot(t *testing.T) {
 	_, err = svc.GetMemoryFile(context.Background(), "ao-1", "secret.md", "")
 	assertAPIErrorCode(t, err, "MEMORY_FILE_NOT_FOUND")
 }
+
+func TestLocalMemoryScopes(t *testing.T) {
+	svc, _, _, _ := memoryFixture(t)
+	svc.dataDir = t.TempDir()
+	store := svc.store.(*fakeStore)
+	other := store.sessions["ao-1"]
+	other.ID = "ao-2"
+	store.sessions["ao-2"] = other
+	project := filepath.Join(svc.dataDir, "local-memory", "projects", memoryScopeKey("proj-1"))
+	shared := filepath.Join(project, "shared")
+	private := filepath.Join(project, "sessions", memoryScopeKey("ao-1"))
+	for _, dir := range []string{shared, private} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("notes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	first, err := svc.ResolveWorkspacePath(ctx, "ao-1", filepath.Join(private, "MEMORY.md"))
+	if err != nil || first.Kind != WorkspacePathKindMemory {
+		t.Fatalf("own memory: %+v %v", first, err)
+	}
+	for _, id := range []domain.SessionID{"ao-1", "ao-2"} {
+		got, err := svc.ResolveWorkspacePath(ctx, id, filepath.Join(shared, "MEMORY.md"))
+		if err != nil || got.Kind != WorkspacePathKindMemory || got.RootID == first.RootID {
+			t.Fatalf("shared memory: %+v %v", got, err)
+		}
+	}
+	sharedRes, err := svc.ResolveWorkspacePath(ctx, "ao-1", filepath.Join(shared, "MEMORY.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedNote, err := svc.GetMemoryFile(ctx, "ao-1", "MEMORY.md", sharedRes.RootID)
+	if err != nil || sharedNote.Content != "notes" {
+		t.Fatalf("read shared: %+v %v", sharedNote, err)
+	}
+	_, err = svc.UpdateMemoryFile(ctx, "ao-1", UpdateWorkspaceFileInput{
+		Path: "MEMORY.md", Content: "shared update", ExpectedFileFingerprint: sharedNote.FileFingerprint,
+	}, sharedRes.RootID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened := &Service{store: store, dataDir: svc.dataDir}
+	sharedNote, err = reopened.GetMemoryFile(ctx, "ao-2", "MEMORY.md", sharedRes.RootID)
+	if err != nil || sharedNote.Content != "shared update" {
+		t.Fatalf("persisted shared note: %+v %v", sharedNote, err)
+	}
+	got, err := svc.ResolveWorkspacePath(ctx, "ao-2", filepath.Join(private, "MEMORY.md"))
+	if err != nil || got.Kind != WorkspacePathKindOutside {
+		t.Fatalf("other session memory exposed: %+v %v", got, err)
+	}
+	if _, err := svc.GetMemoryFile(ctx, "ao-2", "MEMORY.md", first.RootID); err == nil {
+		t.Fatal("other session read private memory")
+	}
+	store.projects["proj-2"] = domain.ProjectRecord{ID: "proj-2", Path: t.TempDir()}
+	other.ProjectID = "proj-2"
+	store.sessions["ao-2"] = other
+	got, err = svc.ResolveWorkspacePath(ctx, "ao-2", filepath.Join(shared, "MEMORY.md"))
+	if err != nil || got.Kind != WorkspacePathKindOutside {
+		t.Fatalf("other project memory exposed: %+v %v", got, err)
+	}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "MEMORY.md"), []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(private); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, private); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := svc.GetMemoryFile(ctx, "ao-1", "MEMORY.md", first.RootID); err == nil {
+		t.Fatal("symlink root accepted")
+	}
+}

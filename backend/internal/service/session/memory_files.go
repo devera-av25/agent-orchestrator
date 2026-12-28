@@ -39,9 +39,8 @@ func memoryRootID(dir string) string {
 }
 
 // sessionMemoryRoots returns the deduplicated agent memory directories owned by
-// this session or its project in priority order. Each root is confined to a
-// Claude project's memory/ subdirectory so transcripts, credentials, and other
-// projects' directories are never exposed.
+// this session or its project in priority order, including native Claude memory
+// and explicitly provisioned AO-local notes.
 func (s *Service) sessionMemoryRoots(ctx context.Context, rec domain.SessionRecord) []memoryRoot {
 	var project domain.ProjectRecord
 	var hasProject bool
@@ -127,7 +126,7 @@ func (s *Service) sessionMemoryRoots(ctx context.Context, rec domain.SessionReco
 		}
 	}
 
-	roots := make([]memoryRoot, 0, len(configDirs)*len(projectPaths))
+	roots := make([]memoryRoot, 0, len(configDirs)*len(projectPaths)+2)
 	seenRoots := make(map[string]struct{}, len(configDirs)*len(projectPaths))
 	for _, cfgDir := range configDirs {
 		for _, p := range projectPaths {
@@ -142,6 +141,41 @@ func (s *Service) sessionMemoryRoots(ctx context.Context, rec domain.SessionReco
 			}
 			seenRoots[id] = struct{}{}
 			roots = append(roots, memoryRoot{id: id, dir: dir})
+		}
+	}
+	if hasProject {
+		roots = append(roots, s.localMemoryRoots(rec)...)
+	}
+	return roots
+}
+
+func memoryScopeKey(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Service) localMemoryRoots(rec domain.SessionRecord) []memoryRoot {
+	if !filepath.IsAbs(s.dataDir) || rec.ProjectID == "" || rec.ID == "" {
+		return nil
+	}
+	projectKey := memoryScopeKey(string(rec.ProjectID))
+	var roots []memoryRoot
+	for _, segments := range [][]string{
+		{"local-memory", "projects", projectKey, "shared"},
+		{"local-memory", "projects", projectKey, "sessions", memoryScopeKey(string(rec.ID))},
+	} {
+		dir := s.dataDir
+		valid := true
+		for _, segment := range segments {
+			dir = filepath.Join(dir, segment)
+			info, err := os.Lstat(dir)
+			if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			roots = append(roots, memoryRoot{id: memoryRootID(dir), dir: dir})
 		}
 	}
 	return roots

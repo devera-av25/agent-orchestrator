@@ -901,3 +901,46 @@ func TestHTTPServiceBindsLaunchComputerUseTargetInHMAC(t *testing.T) {
 		t.Fatalf("seenTargets = %v, want [host-mac-1]", seenTargets)
 	}
 }
+
+func TestTeamKnowledgeNativeHTTPDiscovery(t *testing.T) {
+	var svc *HTTPService
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mcp/s/ao-1/ao", func(w http.ResponseWriter, r *http.Request) { svc.ServeSession(w, r, "ao-1") })
+	mux.HandleFunc("/api/v1/sessions/ao-1/team-knowledge", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(caller.Header) != "ao-1" {
+			t.Errorf("knowledge caller not scoped")
+			w.WriteHeader(403)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"nodes":[{"id":"project","kind":"project","label":"p1"}],"edges":[]}`)
+	})
+	mux.HandleFunc("/internal/telemetry/mcp-tool-called", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	svc = NewHTTPService(HTTPServiceOptions{BaseURL: srv.URL, DataDir: t.TempDir(), Version: "test"})
+	defer svc.Wait()
+	endpoint, headers, ok := svc.ForSession("ao-1")
+	if !ok {
+		t.Fatal("no endpoint")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint, HTTPClient: &http.Client{Transport: headerRoundTripper{base: http.DefaultTransport, headers: headers}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	tools, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == "team_knowledge" }) {
+		t.Fatal("knowledge missing from native HTTP discovery")
+	}
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "team_knowledge", Arguments: map[string]any{}})
+	if err != nil || result.IsError {
+		t.Fatalf("native knowledge call: %+v %v", result, err)
+	}
+}

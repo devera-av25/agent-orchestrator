@@ -2591,6 +2591,11 @@ func shellTerminalOperations() []operation {
 			resps: []respUnit{{http.StatusOK, controllers.TeamKnowledgeResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/team-knowledge/probe", id: "probeTeamKnowledge", tag: "conversations",
+			summary: "Reload and probe the fixed native team knowledge MCP tool without a model turn", pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{{http.StatusOK, controllers.TeamKnowledgeProbeResponse{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation", id: "getSessionConversation", tag: "conversations",
 			summary:    "Read a chat session's durable conversation",
 			pathParams: []any{controllers.SessionIDParam{}, sessionConversationSnapshotQuery{}},

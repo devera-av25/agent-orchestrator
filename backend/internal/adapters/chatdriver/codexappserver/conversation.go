@@ -1439,9 +1439,20 @@ func (c *conversation) ReloadMCPServers(ctx context.Context) (ports.ChatMCPReloa
 			// A server that answers the inventory call is running. Failed enabled
 			// servers arrive through startup-status notifications and are reconciled
 			// by the controller with this complete ready-server inventory.
+			knowledgeAdvertised := false
+			for key, tool := range entry.Tools {
+				name := tool.Name
+				if name == "" {
+					name = key
+				}
+				if name == "team_knowledge" || name == "mcp__ao__team_knowledge" {
+					knowledgeAdvertised = true
+				}
+			}
 			servers = append(servers, ports.ChatMCPServer{
-				Name:   entry.Name,
-				Status: string(codexproto.McpServerStartupStateReady),
+				Name:                    entry.Name,
+				Status:                  string(codexproto.McpServerStartupStateReady),
+				TeamKnowledgeAdvertised: knowledgeAdvertised,
 			})
 		}
 		if resp.NextCursor == nil || *resp.NextCursor == "" {
@@ -1455,6 +1466,63 @@ func (c *conversation) ReloadMCPServers(ctx context.Context) (ports.ChatMCPReloa
 		cursor = resp.NextCursor
 	}
 	return ports.ChatMCPReloadResult{Servers: servers, Authoritative: true}, nil
+}
+
+// ProbeTeamKnowledge uses the provider's actual MCP inventory and calls exactly
+// one fixed read-only tool on the current thread, with no turn/start request.
+func (c *conversation) ProbeTeamKnowledge(ctx context.Context) (ports.TeamKnowledgeProbe, error) {
+	var out ports.TeamKnowledgeProbe
+	inventory, err := c.ReloadMCPServers(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.InventoryKnown = inventory.Authoritative
+	for _, server := range inventory.Servers {
+		if server.Name != "ao" {
+			continue
+		}
+		out.Advertised = server.TeamKnowledgeAdvertised
+	}
+	var response codexproto.McpServerToolCallResponse
+	params := codexproto.McpServerToolCallParams{Server: "ao", Tool: "team_knowledge", ThreadID: c.threadID, Arguments: json.RawMessage(`{}`)}
+	if err := c.conn.request(ctx, codexproto.MethodMcpServerToolCall, params, &response); err != nil {
+		out.Detail = "Native Codex could not call ao/team_knowledge after reload. Reconnect the existing conversation; do not send another model turn."
+		return out, nil
+	}
+	if response.IsError != nil && *response.IsError {
+		out.Detail = "Native MCP returned an error from ao/team_knowledge."
+		return out, nil
+	}
+	raw := response.StructuredContent
+	// Some provider versions preserve only MCP text content.
+	if len(raw) == 0 || string(raw) == "null" {
+		for _, item := range response.Content {
+			var entry struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(item, &entry) == nil && entry.Type == "text" {
+				raw = []byte(entry.Text)
+				break
+			}
+		}
+	}
+	var graph struct {
+		Nodes []json.RawMessage `json:"nodes"`
+		Edges []json.RawMessage `json:"edges"`
+	}
+	if json.Unmarshal(raw, &graph) != nil || graph.Nodes == nil || graph.Edges == nil {
+		out.Detail = "Native MCP did not return a valid knowledge graph."
+		return out, nil
+	}
+	out.CallSucceeded = true
+	out.Nodes = len(graph.Nodes)
+	out.Edges = len(graph.Edges)
+	out.Detail = "Native Codex called ao/team_knowledge without a model turn."
+	if !out.Advertised {
+		out.Detail += " Tool inventory did not advertise it; model discovery is still unverified."
+	}
+	return out, nil
 }
 
 func (c *conversation) discardPending(requestID string) {

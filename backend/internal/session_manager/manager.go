@@ -8625,7 +8625,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			if !found {
 				return "", errors.New("team identity is missing from its project")
 			}
-			cfg.AdditionalSections = append(cfg.AdditionalSections, "Team identity: "+member.Name+"\nRole: "+member.Role+"\n"+member.Instructions+"\nFor Chat completion/progress reports prefer the native AO MCP report tool (state done or blocked, short note); the shell ao command may be blocked by the sandbox. If reporting is unavailable, give the result in the native reply; do not escalate permissions or repeatedly retry. Use the AO MCP team_knowledge tool to read shared and your own persistent memory when relevant. Never assume a third-party graph is installed.")
+			cfg.AdditionalSections = append(cfg.AdditionalSections, "Team identity: "+member.Name+"\nRole: "+member.Role+"\n"+member.Instructions+"\nFor Chat completion/progress reports prefer the native AO MCP report tool (state done or blocked, short note); the shell ao command may be blocked by the sandbox. If reporting is unavailable, give the result in the native reply; do not escalate permissions or repeatedly retry. Use the AO MCP team_knowledge tool (ao/team_knowledge, qualified mcp__ao__team_knowledge; discover via native tool search if needed) to read shared and your own persistent memory when relevant. Never assume a third-party graph is installed.")
 		}
 		if rec.CloudOrigin != nil && rec.CloudOrigin.Walled {
 			return walledSystemPrompt(rules, userTimeZone(ctx, m.dataDir)), nil

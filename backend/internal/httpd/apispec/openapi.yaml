@@ -21649,6 +21649,52 @@ paths:
       summary: Read the local team knowledge graph for the current session
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/team-knowledge/probe:
+    post:
+      operationId: probeTeamKnowledge
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortsTeamKnowledgeProbe'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Reload and probe the fixed native team knowledge MCP tool without a
+        model turn
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/transfer:
     get:
       operationId: getSessionTransferState
@@ -36616,6 +36662,28 @@ components:
           type: string
       required:
       - path
+      type: object
+    PortsTeamKnowledgeProbe:
+      properties:
+        advertised:
+          type: boolean
+        callSucceeded:
+          type: boolean
+        detail:
+          type: string
+        edges:
+          type: integer
+        inventoryKnown:
+          type: boolean
+        nodes:
+          type: integer
+      required:
+      - inventoryKnown
+      - advertised
+      - callSucceeded
+      - nodes
+      - edges
+      - detail
       type: object
     PostPRCommentRequest:
       properties:

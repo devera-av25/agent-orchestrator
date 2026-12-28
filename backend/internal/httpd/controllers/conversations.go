@@ -135,6 +135,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/projects/{id}/team-workflow", c.startTeamWorkflow)
 	r.Post("/projects/{id}/team-workflow/cancel", c.cancelTeamWorkflow)
 	r.Get("/sessions/{sessionId}/team-knowledge", c.teamKnowledge)
+	r.Post("/sessions/{sessionId}/team-knowledge/probe", c.probeTeamKnowledge)
 	r.Get("/conversations/{conversationId}/find", c.findConversation)
 	r.Get("/conversations/{conversationId}/find-window", c.findConversationWindow)
 	r.Get("/sessions/background-tasks", c.listBackgroundTasks)

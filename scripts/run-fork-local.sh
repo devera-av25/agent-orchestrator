@@ -28,6 +28,7 @@ export AO_DATA_DIR="$root/data"
 export AO_RUN_FILE="$root/running.json"
 export AO_DEV_ELECTRON_DIR="$root/electron"
 export AO_PORT=3579
+node "$repo/scripts/fork-local-preflight.mjs" "$root" "$AO_PORT"
 # Reuse native Codex account credentials. Do not inherit an explicit API key or
 # alternate endpoint for the launched app. The native Codex account must still
 # be verified in its own UI; this is not a billing guarantee.

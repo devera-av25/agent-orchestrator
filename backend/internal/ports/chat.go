@@ -913,7 +913,22 @@ type ChatMCPServer struct {
 	Error         string
 	FailureReason string
 	// Origin is a remote server's scheme and host, when the provider reports it.
-	Origin string
+	Origin                  string
+	TeamKnowledgeAdvertised bool // provider inventory, not inferred from server readiness
+}
+
+// TeamKnowledgeProbe reports only metadata about a fixed, read-only native tool call.
+type TeamKnowledgeProbe struct {
+	InventoryKnown bool   `json:"inventoryKnown"`
+	Advertised     bool   `json:"advertised"`
+	CallSucceeded  bool   `json:"callSucceeded"`
+	Nodes          int    `json:"nodes"`
+	Edges          int    `json:"edges"`
+	Detail         string `json:"detail"`
+}
+
+type ChatTeamKnowledgeProber interface {
+	ProbeTeamKnowledge(context.Context) (TeamKnowledgeProbe, error)
 }
 
 // ChatMCPReloadResult distinguishes a complete post-reload inventory from a

@@ -21,6 +21,7 @@ export function ProjectTeamWorkflow({ project, sessions }: { project: Project; s
 	const [implement, setImplement] = useState(false);
 	const [pending, setPending] = useState(false);
 	const [notice, setNotice] = useState("");
+	const [probeResult, setProbeResult] = useState<components["schemas"]["PortsTeamKnowledgeProbe"] | undefined>(undefined);
 	const request = useRef<Request | undefined>(undefined);
 	const status = useQuery({
 		queryKey: ["team-workflow", project.id],
@@ -37,7 +38,17 @@ export function ProjectTeamWorkflow({ project, sessions }: { project: Project; s
 	const running = status.data?.state === "running";
 	const blocked = pending || running || status.isLoading || status.isError;
 	const allowed = !blocked && chosen.every(Boolean) && new Set(chosen).size === 3 && goal.trim().length > 0;
-	const change = () => { request.current = undefined; setNotice(""); };
+	const change = () => { request.current = undefined; setNotice(""); setProbeResult(undefined); };
+	const probe = async () => {
+		if (!architect || blocked) return;
+		setPending(true); setNotice(""); setProbeResult(undefined);
+		try {
+			const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/team-knowledge/probe", { params: { path: { sessionId: architect } } });
+			if (error || !data) throw new Error("Native tool probe failed; check that the selected chat is idle and ready.");
+			setProbeResult(data);
+		} catch (err) { setNotice(err instanceof Error ? err.message : "Native tool probe failed."); }
+		finally { setPending(false); }
+	};
 	const start = async () => {
 		if (!allowed) return;
 		const body: Request = request.current ?? { id: crypto.randomUUID(), architect, developer, reviewer, goal: goal.trim(), implement };
@@ -72,6 +83,8 @@ export function ProjectTeamWorkflow({ project, sessions }: { project: Project; s
 	return <ProjectSettingsSection title={t("team.workflowTitle")}>
 		<p className="text-sm text-muted-foreground">{t("team.workflowDescription")}</p>
 		{picker(t("team.workflowArchitect"), architect, setArchitect)}
+		<Button type="button" variant="secondary" disabled={blocked || !architect} onClick={() => void probe()}>Refresh and test Architect knowledge (no model turn)</Button>
+		{probeResult ? <div role="status" className="space-y-1 rounded-md border p-3 text-sm"><p>{probeResult.detail}</p><p>Provider inventory: {probeResult.inventoryKnown ? (probeResult.advertised ? "tool advertised" : "tool missing") : "unknown"} · Native call: {probeResult.callSucceeded ? "passed" : "failed"}</p>{probeResult.callSucceeded ? <p>Nodes: {probeResult.nodes} · Edges: {probeResult.edges}</p> : null}</div> : null}
 		{picker(t("team.workflowDeveloper"), developer, setDeveloper)}
 		{picker(t("team.workflowReviewer"), reviewer, setReviewer)}
 		<label className="text-sm">{t("team.workflowGoal")}<Textarea value={goal} maxLength={2000} disabled={blocked} onChange={(event) => { setGoal(event.target.value); change(); }} /></label>

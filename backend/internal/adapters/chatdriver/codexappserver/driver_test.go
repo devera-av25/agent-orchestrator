@@ -2878,3 +2878,51 @@ func TestTeamReadOnlyTurn(t *testing.T) {
 		t.Fatalf("unexpected turn sandbox: %s", sent.Params)
 	}
 }
+
+func TestTeamKnowledgeNativeProbeNoTurn(t *testing.T) {
+	d, srv := newTestDriver(t)
+	srv.respondTo(codexproto.MethodConfigMcpServerReload, `{}`)
+	srv.respondTo(codexproto.MethodMcpServerStatusList, `{"data":[{"name":"ao","authStatus":"notLoggedIn","serverInfo":{"name":"ao","version":"1"},"resourceTemplates":[],"resources":[],"tools":{"team_knowledge":{"name":"team_knowledge","inputSchema":{"type":"object"}}}}]}`)
+	srv.respondTo(codexproto.MethodMcpServerToolCall, `{"content":[],"structuredContent":{"nodes":[{"id":"project"}],"edges":[]},"isError":false}`)
+	conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	got, err := conv.(ports.ChatTeamKnowledgeProber).ProbeTeamKnowledge(t.Context())
+	if err != nil || !got.InventoryKnown || !got.Advertised || !got.CallSucceeded || got.Nodes != 1 || got.Edges != 0 {
+		t.Fatalf("probe: %+v %v", got, err)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	for _, req := range srv.seen {
+		if req.Method == "turn/start" {
+			t.Fatal("probe sent model turn")
+		}
+		if req.Method == codexproto.MethodMcpServerToolCall {
+			var params codexproto.McpServerToolCallParams
+			if json.Unmarshal(req.Params, &params) != nil || params.Tool != "team_knowledge" || params.Server != "ao" || params.ThreadID != "thread-1" {
+				t.Fatalf("wrong probe %s", req.Params)
+			}
+		}
+	}
+}
+
+func TestTeamKnowledgeProbeResumedMissingInventory(t *testing.T) {
+	d, srv := newTestDriver(t)
+	srv.respondTo(codexproto.MethodConfigMcpServerReload, `{}`)
+	srv.respondTo(codexproto.MethodMcpServerStatusList, `{"data":[{"name":"ao","authStatus":"notLoggedIn","serverInfo":{"name":"ao","version":"1"},"resourceTemplates":[],"resources":[],"tools":{}}]}`)
+	srv.respondTo(codexproto.MethodMcpServerToolCall, `{"content":[{"type":"text","text":"tool missing"}],"isError":true}`)
+	conv, err := d.Resume(t.Context(), ports.ChatResumeConfig{SessionID: "ao-1", WorkspacePath: t.TempDir(), ProviderConversationID: "thread-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	got, err := conv.(ports.ChatTeamKnowledgeProber).ProbeTeamKnowledge(t.Context())
+	if err != nil || !got.InventoryKnown || got.Advertised || got.CallSucceeded {
+		t.Fatalf("missing inventory falsely passed: %+v %v", got, err)
+	}
+	if srv.sentMethod("turn/start") {
+		t.Fatal("probe submitted model turn")
+	}
+}

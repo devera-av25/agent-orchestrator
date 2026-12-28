@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 )
@@ -19,6 +20,7 @@ import (
 type TeamWorkflowStartRequest = chatsvc.TeamWorkflowRequest
 type TeamWorkflowResponse = chatsvc.TeamWorkflow
 type TeamKnowledgeResponse = teamidentity.Knowledge
+type TeamKnowledgeProbeResponse = ports.TeamKnowledgeProbe
 
 type TeamWorkflowCancelRequest struct {
 	ID string `json:"id"`
@@ -103,4 +105,23 @@ func (c *ConversationsController) teamKnowledge(w http.ResponseWriter, r *http.R
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, graph)
+}
+
+func (c *ConversationsController) probeTeamKnowledge(w http.ResponseWriter, r *http.Request) {
+	if _, ok := c.teamService(w, r, ""); !ok {
+		return
+	}
+	svc, ok := c.Svc.(interface {
+		ProbeTeamKnowledge(context.Context, domain.SessionID) (ports.TeamKnowledgeProbe, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+		return
+	}
+	result, err := svc.ProbeTeamKnowledge(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")))
+	if err != nil {
+		writeConversationErrorWithCode(w, r, err, "TEAM_KNOWLEDGE_PROBE", "Could not probe the current native chat")
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
 }

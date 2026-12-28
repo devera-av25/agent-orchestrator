@@ -1,0 +1,78 @@
+import importlib.util
+import io
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("acceptance", Path(__file__).with_name("fork-local-acceptance.py"))
+acceptance = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(acceptance)
+
+
+class AcceptanceTest(unittest.TestCase):
+    def make_fixture(self):
+        ids = dict(zip(acceptance.ROLES, ("a", "d", "q")))
+        sessions = [
+            {"id": sid, "teamMemberId": role, "harness": "codex", "mode": "chat"}
+            for role, sid in ids.items()
+        ]
+        notes = {scope: "Original note\n" for scope in acceptance.MARKERS}
+        calls = []
+
+        def request(route, method="GET", body=None):
+            calls.append((route, method, body))
+            if route.startswith("/projects/"):
+                return {**ids, "state": "completed", "turnIds": ["1", "2", "3"]}
+            if route.startswith("/sessions?"):
+                return {"sessions": sessions}
+            _, _, sid, suffix = route.split("/", 3)
+            role = next(role for role, value in ids.items() if value == sid)
+            if suffix == "memory/local":
+                return {"kind": "memory", "rootId": body["scope"], "path": "MEMORY.md", "sessionId": sid}
+            if suffix.startswith("memory/file"):
+                from urllib.parse import parse_qs, urlsplit
+                if method == "PUT":
+                    assert body["expectedFileFingerprint"] == "fingerprint"
+                    notes[body["rootId"]] = body["content"]
+                    return {}
+                scope = parse_qs(urlsplit(route).query)["rootId"][0]
+                return {"editable": True, "contentTruncated": False, "binary": False,
+                        "content": notes[scope], "fileFingerprint": "fingerprint"}
+            if suffix == "team-knowledge":
+                nodes = [{"id": r, "kind": "agent"} for r in ids]
+                nodes.append({"id": "session", "kind": "session", "label": sid})
+                nodes.extend({"id": node_id, "kind": "memory", "text": notes[scope]}
+                             for scope, (node_id, _) in acceptance.MARKERS.items()
+                             if scope == "shared" or role == "architect")
+                return {"nodes": nodes, "edges": [{"from": role, "to": "session", "relation": "owns_conversation"}]}
+            marker, (_, prefix) = next((m, v) for m, v in acceptance.MESSAGES.items() if v[0] == role)
+            return {"sessionId": sid, "turns": [{"id": "turn", "state": "completed"}],
+                    "messages": [{"role": "user", "text": marker, "turnId": "turn", "clientMessageId": prefix + "id"},
+                                 {"role": "assistant", "text": "reply", "turnId": "turn"}]}
+        return request, notes, calls
+
+    def test_seed_and_verify_are_idempotent_and_verify_is_read_only(self):
+        request, notes, calls = self.make_fixture()
+        with redirect_stdout(io.StringIO()):
+            self.assertTrue(acceptance.verify("project", seed=True, request=request))
+            self.assertTrue(acceptance.verify("project", seed=True, request=request))
+        self.assertEqual(sum(method == "PUT" for _, method, _ in calls), 3)
+        self.assertTrue(all(note.startswith("Original note\n") for note in notes.values()))
+        calls.clear()
+        with redirect_stdout(io.StringIO()):
+            self.assertTrue(acceptance.verify("project", request=request))
+        self.assertTrue(all(method == "GET" for _, method, _ in calls))
+
+    def test_private_leak_and_duplicate_message_fail(self):
+        marker = acceptance.MARKERS["member"][1]
+        graphs = {"developer": {"nodes": [{"id": "member", "kind": "memory", "text": marker}]}}
+        self.assertIn(("developer: member visibility", False), list(acceptance.memory_checks(graphs)))
+        text = "GROUP-TEST-001"
+        user = {"role": "user", "text": text, "turnId": "turn", "clientMessageId": "ao-team-group-id"}
+        snapshot = {"messages": [user, user, {"role": "assistant", "text": "reply", "turnId": "turn"}],
+                    "turns": [{"id": "turn", "state": "completed"}]}
+        self.assertFalse(next(acceptance.message_checks({"architect": snapshot}))[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

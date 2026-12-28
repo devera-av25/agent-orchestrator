@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ProjectSettingsSection } from "@aoagents/product-ui";
 import type { components } from "../../api/schema";
-import { apiClient } from "../lib/api-client";
+import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
 
@@ -44,9 +44,9 @@ export function ProjectTeamWorkflow({ project, sessions }: { project: Project; s
 		setPending(true); setNotice(""); setProbeResult(undefined);
 		try {
 			const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/team-knowledge/probe", { params: { path: { sessionId: architect } } });
-			if (error || !data) throw new Error("Native tool probe failed; check that the selected chat is idle and ready.");
+			if (error || !data) throw new Error(apiErrorMessage(error, t("team.probeFailed")));
 			setProbeResult(data);
-		} catch (err) { setNotice(err instanceof Error ? err.message : "Native tool probe failed."); }
+		} catch (err) { setNotice(apiErrorMessage(err, t("team.probeFailed"))); }
 		finally { setPending(false); }
 	};
 	const start = async () => {
@@ -83,8 +83,8 @@ export function ProjectTeamWorkflow({ project, sessions }: { project: Project; s
 	return <ProjectSettingsSection title={t("team.workflowTitle")}>
 		<p className="text-sm text-muted-foreground">{t("team.workflowDescription")}</p>
 		{picker(t("team.workflowArchitect"), architect, setArchitect)}
-		<Button type="button" variant="secondary" disabled={blocked || !architect} onClick={() => void probe()}>Refresh and test Architect knowledge (no model turn)</Button>
-		{probeResult ? <div role="status" className="space-y-1 rounded-md border p-3 text-sm"><p>{probeResult.detail}</p><p>Provider inventory: {probeResult.inventoryKnown ? (probeResult.advertised ? "tool advertised" : "tool missing") : "unknown"} · Native call: {probeResult.callSucceeded ? "passed" : "failed"}</p>{probeResult.callSucceeded ? <p>Nodes: {probeResult.nodes} · Edges: {probeResult.edges}</p> : null}</div> : null}
+		<Button type="button" variant="secondary" disabled={blocked || !architect} onClick={() => void probe()}>{t("team.probe")}</Button>
+		{probeResult ? <div role="status" className="space-y-1 rounded-md border p-3 text-sm"><p>{probeResult.detail}</p><p>{t("team.probeStatus", { inventory: t(probeResult.inventoryKnown ? (probeResult.advertised ? "team.probeAdvertised" : "team.probeMissing") : "team.probeUnknown"), result: t(probeResult.callSucceeded ? "team.probePassed" : "team.probeCallFailed") })}</p>{probeResult.callSucceeded ? <p>{t("team.probeCounts", { nodes: probeResult.nodes, edges: probeResult.edges })}</p> : null}</div> : null}
 		{picker(t("team.workflowDeveloper"), developer, setDeveloper)}
 		{picker(t("team.workflowReviewer"), reviewer, setReviewer)}
 		<label className="text-sm">{t("team.workflowGoal")}<Textarea value={goal} maxLength={2000} disabled={blocked} onChange={(event) => { setGoal(event.target.value); change(); }} /></label>

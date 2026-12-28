@@ -5,9 +5,10 @@ import { ProjectTeamWorkflow } from "./ProjectTeamWorkflow";
 import type { components } from "../../api/schema";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
-vi.mock("../lib/api-client", () => ({ apiClient: { GET: mocks.get, POST: mocks.post } }));
+vi.mock("../lib/api-client", async (original) => ({ ...await original<typeof import("../lib/api-client")>(), apiClient: { GET: mocks.get, POST: mocks.post } }));
 
 describe("team knowledge probe", () => {
+
  it("refreshes only the chosen existing Architect and displays actual native counts", async () => {
   const member = {id:"a1",name:"Architect",role:"Plan"};
   const project = {id:"p1",config:{teamMembers:[member]}} as components["schemas"]["Project"];
@@ -22,6 +23,11 @@ describe("team knowledge probe", () => {
   fireEvent.click(screen.getByRole("button",{name:"Refresh and test Architect knowledge (no model turn)"}));
   await screen.findByText("Nodes: 5 · Edges: 4");
   expect(mocks.post).toHaveBeenCalledExactlyOnceWith("/api/v1/sessions/{sessionId}/team-knowledge/probe",{params:{path:{sessionId:"p1-1"}}});
+  mocks.post.mockResolvedValueOnce({error:{error:{message:"Native chat controller is recovering"}}});
+  await waitFor(()=>expect(screen.getByRole("button",{name:"Refresh and test Architect knowledge (no model turn)"})).toBeEnabled());
+  fireEvent.click(screen.getByRole("button",{name:"Refresh and test Architect knowledge (no model turn)"}));
+  await screen.findByText("Native chat controller is recovering");
+  expect(screen.queryByText("Nodes: 5 · Edges: 4")).toBeNull();
   view.unmount();qc.clear();
  });
 });

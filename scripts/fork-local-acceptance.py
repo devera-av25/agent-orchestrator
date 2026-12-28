@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Verify existing local team communication and scoped memory without model turns."""
+import argparse
+import json
+import sys
+from urllib.error import HTTPError
+from urllib.parse import quote, urlencode
+from urllib.request import Request, ProxyHandler, build_opener
+
+BASE = "http://127.0.0.1:3579/api/v1"
+MARKERS = {
+    "shared": ("shared", "AO-SHARED-TEST-001"),
+    "member": ("member", "AO-ARCHITECT-TEST-001"),
+    "session": ("session-note", "AO-CONVERSATION-TEST-001"),
+}
+MESSAGES = {
+    "GROUP-TEST-001": ("architect", "ao-team-group-"),
+    "FORWARD-TEST-001": ("developer", "ao-team-group-"),
+    "DM-TEST-001": ("reviewer", "ao-team-dm-"),
+}
+ROLES = ("architect", "developer", "reviewer")
+OPENER = build_opener(ProxyHandler({}))
+
+
+def call(route, method="GET", body=None):
+    req = Request(
+        BASE + route, method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with OPENER.open(req, timeout=30) as response:
+            return json.load(response)
+    except HTTPError as error:
+        raise RuntimeError(f"{method} {route}: HTTP {error.code}") from error
+
+
+def session_route(session, suffix):
+    return "/sessions/" + quote(session, safe="") + suffix
+
+
+def seed_memory(architect, request=call):
+    pending = []
+    for scope, (_, marker) in MARKERS.items():
+        note = request(session_route(architect, "/memory/local"), "POST", {"scope": scope})
+        if note["kind"] != "memory" or not note.get("rootId") or note["sessionId"] != architect:
+            raise RuntimeError("Unexpected local memory resolution")
+        params = {"path": note["path"], "rootId": note["rootId"]}
+        file_route = session_route(architect, "/memory/file")
+        original = request(file_route + "?" + urlencode(params))
+        if not original["editable"] or original["contentTruncated"] or original["binary"]:
+            raise RuntimeError(f"Cannot safely edit {scope} memory")
+        if marker in original["content"].splitlines():
+            continue
+        content = original["content"] + "\n\n" + marker + "\n"
+        if len(content.encode("utf-8")) > 4096:
+            raise RuntimeError(f"{scope} note would exceed knowledge read limit")
+        pending.append((file_route, {
+            **params, "content": content,
+            "expectedFileFingerprint": original["fileFingerprint"],
+        }))
+    for route, body in pending:
+        request(route, "PUT", body)
+    print("Memory test notes seeded (existing content preserved; no model turns).")
+
+
+def message_checks(histories):
+    for marker, (expected_role, prefix) in MESSAGES.items():
+        matches = [
+            (role, message) for role, snapshot in histories.items()
+            for message in snapshot["messages"]
+            if message["role"] == "user" and marker in message.get("text", "")
+        ]
+        passed = False
+        if len(matches) == 1:
+            role, message = matches[0]
+            turn_id = message.get("turnId")
+            snapshot = histories[role]
+            passed = (
+                role == expected_role
+                and (message.get("clientMessageId") or "").startswith(prefix)
+                and bool(turn_id)
+                and any(m["role"] == "assistant" and m.get("turnId") == turn_id
+                        and m.get("text") and not m.get("streaming")
+                        for m in snapshot["messages"])
+                and any(t["id"] == turn_id and t["state"] in ("completed", "recovered")
+                        for t in snapshot["turns"])
+            )
+        yield f"{marker}: {expected_role}, exactly one tagged completed turn", passed
+
+
+def memory_checks(graphs):
+    for role, graph in graphs.items():
+        memories = [n for n in graph["nodes"] if n["kind"] == "memory"]
+        for scope, (node_id, marker) in MARKERS.items():
+            found = [n["id"] for n in memories if marker in n.get("text", "").splitlines()]
+            expected = [node_id] if scope == "shared" or role == "architect" else []
+            yield f"{role}: {scope} visibility", found == expected
+
+
+def verify(project, seed=False, request=call):
+    run = request("/projects/" + quote(project, safe="") + "/team-workflow")
+    if run["state"] != "completed" or len(run["turnIds"]) != 3:
+        raise RuntimeError("Existing completed three-turn workflow required; do not rerun it just for this test")
+    ids = {role: run[role] for role in ROLES}
+    listed = request("/sessions?" + urlencode({"project": project, "kind": "worker"}))["sessions"]
+    sessions = {s["id"]: s for s in listed}
+    bound = [sessions.get(s) for s in ids.values()]
+    if any(s is None or s.get("harness") != "codex" or s.get("mode") != "chat"
+           or not s.get("teamMemberId") or s.get("isTerminated") for s in bound):
+        raise RuntimeError("Existing active team conversations not found in this project")
+    if len({s["teamMemberId"] for s in bound}) != 3 or len(set(ids.values())) != 3:
+        raise RuntimeError("Three distinct bound identities required")
+    if seed:
+        seed_memory(ids["architect"], request)
+    histories = {
+        role: request(session_route(sid, "/conversation?limit=100&outputLimit=64"))
+        for role, sid in ids.items()
+    }
+    if any(history["sessionId"] != ids[role] for role, history in histories.items()):
+        raise RuntimeError("Conversation response identity mismatch")
+    graphs = {role: request(session_route(sid, "/team-knowledge")) for role, sid in ids.items()}
+    roster = {s["teamMemberId"] for s in bound}
+    checks = [("Existing distinct bound native conversations", True), ("Completed workflow (three turns)", True)]
+    for role, graph in graphs.items():
+        nodes = graph["nodes"]
+        edges = graph["edges"]
+        checks.append((f"{role}: roster and own conversation",
+                       roster.issubset({n["id"] for n in nodes if n["kind"] == "agent"})
+                       and any(n["kind"] == "session" and n["label"] == ids[role] for n in nodes)
+                       and any(e["from"] == sessions[ids[role]]["teamMemberId"] and e["to"] == "session"
+                               and e["relation"] == "owns_conversation" for e in edges)))
+    checks += list(message_checks(histories)) + list(memory_checks(graphs))
+    for name, passed in checks:
+        print(f"{'PASS' if passed else 'FAIL'}: {name}")
+    total = sum(bool(passed) for _, passed in checks)
+    print(f"Result: {total}/{len(checks)} checks passed; no model turns.")
+    return total == len(checks)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", help="Existing project ID, e.g. autoshorts")
+    parser.add_argument("--seed-memory", action="store_true",
+                        help="Append harmless test markers to the Architect's three local notes")
+    args = parser.parse_args()
+    try:
+        return 0 if verify(args.project, args.seed_memory) else 1
+    except (OSError, KeyError, ValueError, RuntimeError, TypeError) as error:
+        print("Acceptance stopped:", error, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

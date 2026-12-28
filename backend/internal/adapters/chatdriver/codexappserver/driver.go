@@ -994,23 +994,15 @@ func initializeConnection(ctx context.Context, connection *conn) (string, error)
 	return reply.UserAgent, nil
 }
 
-// approvalSettings maps AO's existing per-session permission mode onto Codex's
-// approval policy and sandbox.
-//
-// The default matches what AO already passes a Codex TUI session
-// (--dangerously-bypass-approvals-and-sandbox): AO sessions run in isolated
-// worktrees and are expected to work without prompting. Chat does not quietly
-// become stricter than the terminal path for the same setting.
+// approvalSettings maps AO's permission mode onto the native Codex policy.
 func approvalSettings(mode ports.PermissionMode) (policy, sandbox string) {
 	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
-		// on-request lets the provider decide when to ask; workspace-write keeps
-		// edits inside the worktree.
-		return "on-request", "workspace-write"
+	case ports.PermissionModeBypassPermissions:
+		return "never", "danger-full-access"
 	case ports.PermissionModeAsk:
 		return "on-request", "read-only"
 	default:
-		return "never", "danger-full-access"
+		return "on-request", "workspace-write"
 	}
 }
 
@@ -1025,7 +1017,7 @@ func approvalReviewer(mode ports.PermissionMode) string {
 }
 
 // SandboxAllowsNetwork reports whether this thread's agent can reach the
-// network. Codex's workspace-write sandbox, used for accept-edits and auto, has
+// network. Codex's workspace-write sandbox, used by default, accept-edits and auto, has
 // no network (AO never grants it), while full access and the read-only
 // reviewer sandbox do.
 func (c *conversation) SandboxAllowsNetwork(turnMode ports.PermissionMode) bool {

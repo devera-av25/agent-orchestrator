@@ -48,6 +48,9 @@ type Server struct {
 // ("daemon listening") and written to running.json, both of which the supervisor
 // reads, so the fallback propagates to the renderer with no UI changes.
 func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager, deps APIDeps) (*Server, error) {
+	if cfg.Host != config.LoopbackHost {
+		return nil, errors.Errorf("primary daemon listener requires %s", config.LoopbackHost)
+	}
 	log = loggerOrDefault(log)
 	ln, err := net.Listen("tcp", cfg.Addr())
 	if err != nil {

@@ -227,12 +227,12 @@ func (m *Manager) configureAttribution(ctx context.Context, project domain.Proje
 
 // refreshAttributionHooks runs after project setup. It rescans the configured
 // worktrees of a session for on-demand repository hooks (reference-transaction
-// and the like) that setup installed, so they still run: without the
+// and the like) that setup installed, so they are refused: without the
 // dispatcher for its name git would skip one, since core.hooksPath points at
 // Orchestrator's dir. Setup can also point a worktree's core.hooksPath at the
 // repository's own hooks (a hook manager does); a session with the trailer
 // (coAuthor) is then configured again, which saves that path so the
-// dispatcher still runs those hooks.
+// dispatcher detects and refuses those hooks.
 func (m *Manager) refreshAttributionHooks(ctx context.Context, project domain.ProjectRecord, workspacePath, coAuthor string) {
 	hooksDir := attribution.HooksDir(m.dataDir)
 	if workspacePath == "" || len(project.Config.PostCreate) == 0 {

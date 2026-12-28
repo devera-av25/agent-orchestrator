@@ -98,6 +98,7 @@ export function UsageSpend({
 								</Tooltip>
 							) : null}
 						</p>
+						{unit === "cost" ? <p className="text-xs text-muted-foreground">{t("usage.estimateNote")}</p> : null}
 						<p className="truncate text-xs text-muted-foreground">
 							{t("usage.sessionCount", { count: report.sessions.length })}
 							{unit === "cost" && unpriced > 0 ? ` · ${t("usage.unpricedNote", { value: unpriced.toLocaleString(locale) })}` : null}

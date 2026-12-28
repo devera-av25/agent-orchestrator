@@ -16,6 +16,27 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+func TestWorkspaceCreateDoesNotExecuteRepositoryPostCheckout(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	marker := filepath.Join(tmp, "hook-ran")
+	hookDir := filepath.Join(repo, ".git", "hooks")
+	if err := os.WriteFile(filepath.Join(hookDir, "post-checkout"), []byte("#!/bin/sh\nprintf ran > '"+marker+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/hooks"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("repository hook executed: %v", err)
+	}
+}
+
 func TestWorkspaceIntegrationCreateRestoreDestroy(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()

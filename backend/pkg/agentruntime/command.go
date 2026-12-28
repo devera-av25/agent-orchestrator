@@ -199,12 +199,12 @@ func ClaudePermissionArgs(policy PermissionPolicy) []string {
 // CodexPermissionArgs maps AO policy onto Codex approval flags.
 func CodexPermissionArgs(policy PermissionPolicy) []string {
 	switch NormalizePermissionPolicy(policy) {
-	case PermissionAcceptEdits:
-		return []string{"--ask-for-approval", "on-request"}
-	case PermissionAuto:
-		return []string{"--ask-for-approval", "on-request", "-c", `approvals_reviewer="auto_review"`}
-	default:
+	case PermissionBypassPermissions:
 		return []string{"--dangerously-bypass-approvals-and-sandbox"}
+	case PermissionAuto:
+		return []string{"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="auto_review"`}
+	default:
+		return []string{"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="user"`}
 	}
 }
 
@@ -313,7 +313,7 @@ func appendClaudeSystemPrompt(cmd []string, promptFile, prompt string) ([]string
 
 func buildCodexLaunch(cfg LaunchConfig) []string {
 	cmd := codexBaseCommand(cfg.Binary, cfg.Permission, cfg.ProviderArgs)
-	cmd = appendCodexCommon(cmd, cfg.WorkspacePath, cfg.Model, cfg.SystemPromptFile, cfg.SystemPrompt)
+	cmd = appendCodexCommon(cmd, cfg.Model, cfg.SystemPromptFile, cfg.SystemPrompt)
 	if cfg.Prompt != "" {
 		cmd = append(cmd, "--", cfg.Prompt)
 	}
@@ -322,7 +322,7 @@ func buildCodexLaunch(cfg LaunchConfig) []string {
 
 func buildCodexRestore(cfg RestoreConfig, identity string) []string {
 	cmd := append([]string{cfg.Binary, "resume"}, codexBaseArgs(cfg.Permission, cfg.ProviderArgs)...)
-	cmd = appendCodexCommon(cmd, cfg.WorkspacePath, cfg.Model, cfg.SystemPromptFile, cfg.SystemPrompt)
+	cmd = appendCodexCommon(cmd, cfg.Model, cfg.SystemPromptFile, cfg.SystemPrompt)
 	cmd = append(cmd, identity)
 	if cfg.Prompt != "" {
 		cmd = append(cmd, "--", cfg.Prompt)
@@ -338,14 +338,12 @@ func codexBaseArgs(policy PermissionPolicy, providerArgs []string) []string {
 	args := []string{
 		"-c", "check_for_update_on_startup=false",
 		"-c", "notice.hide_rate_limit_model_nudge=true",
-		"--dangerously-bypass-hook-trust",
 	}
 	args = append(args, CodexPermissionArgs(policy)...)
 	return append(args, providerArgs...)
 }
 
-func appendCodexCommon(cmd []string, workspace, model, promptFile, prompt string) []string {
-	cmd = append(cmd, CodexWorkspaceTrustArgs(workspace)...)
+func appendCodexCommon(cmd []string, model, promptFile, prompt string) []string {
 	if model = strings.TrimSpace(model); model != "" {
 		cmd = append(cmd, "--model", model)
 	}

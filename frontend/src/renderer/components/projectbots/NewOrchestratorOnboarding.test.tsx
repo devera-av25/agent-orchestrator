@@ -523,7 +523,7 @@ describe("NewOrchestratorOnboarding", () => {
 	it("offers this computer's ready agents beside the machine choice, starts on the Settings default, and makes it on the one picked", async () => {
 		state.readiness.local = [readyAgent("claude-code", "Claude Code"), readyAgent("codex", "Codex"), signedOutAgent("cursor", "Cursor"), readyAgent("pi", "Pi"), readyAgent("gemini", "Gemini")];
 		state.settings.local = { chatHarnesses: ["claude-code", "codex", "cursor", "pi", "gemini"], standaloneDefault: { agent: "codex", model: "gpt-5.5", effort: "medium" } };
-		state.permissionModes = { modes: new Map([["claude-code", ["default", "auto"]], ["codex", ["auto"]], ["pi", ["bypass-permissions"]]]), unavailable: new Map([["gemini", "no adapter"]]) };
+		state.permissionModes = { modes: new Map([["claude-code", ["default", "auto"]], ["codex", ["default", "auto"]], ["pi", ["bypass-permissions"]]]), unavailable: new Map([["gemini", "no adapter"]]) };
 		renderOnboarding();
 		await next();
 		await next();

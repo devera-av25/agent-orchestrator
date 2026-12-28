@@ -408,7 +408,6 @@ func TestGetLaunchCommandBuildsCrossPlatformArgv(t *testing.T) {
 		"codex",
 		"-c", "check_for_update_on_startup=false",
 		"-c", "notice.hide_rate_limit_model_nudge=true",
-		"--dangerously-bypass-hook-trust",
 		"--dangerously-bypass-approvals-and-sandbox",
 	}
 	want = append(want, sessionHookFlags(t)...)
@@ -416,7 +415,6 @@ func TestGetLaunchCommandBuildsCrossPlatformArgv(t *testing.T) {
 		want = append(want, "--no-alt-screen")
 	}
 	want = append(want,
-		"-c", `projects={`+codexTOMLConfigString(workspace)+`={trust_level="trusted"}}`,
 		"-c", "model_instructions_file="+systemFile,
 		"--", "-fix this",
 	)
@@ -621,20 +619,21 @@ func TestGetLaunchCommandMapsApprovalModes(t *testing.T) {
 		notExpected string
 	}{
 		{
-			name:       "default",
-			permission: ports.PermissionModeDefault,
-			want:       []string{"--dangerously-bypass-approvals-and-sandbox"},
+			name:        "default",
+			permission:  ports.PermissionModeDefault,
+			want:        []string{"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="user"`},
+			notExpected: "--dangerously-bypass-approvals-and-sandbox",
 		},
 		{
 			name:        "accept-edits",
 			permission:  ports.PermissionModeAcceptEdits,
-			want:        []string{"--ask-for-approval", "on-request"},
+			want:        []string{"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="user"`},
 			notExpected: "--dangerously-bypass-approvals-and-sandbox",
 		},
 		{
 			name:        "auto",
 			permission:  ports.PermissionModeAuto,
-			want:        []string{"--ask-for-approval", "on-request", "-c", `approvals_reviewer="auto_review"`},
+			want:        []string{"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="auto_review"`},
 			notExpected: "--dangerously-bypass-approvals-and-sandbox",
 		},
 		{
@@ -643,9 +642,14 @@ func TestGetLaunchCommandMapsApprovalModes(t *testing.T) {
 			want:       []string{"--dangerously-bypass-approvals-and-sandbox"},
 		},
 		{
-			name:       "empty",
-			permission: "",
-			want:       []string{"--dangerously-bypass-approvals-and-sandbox"},
+			name: "empty", permission: "",
+			want:        []string{"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="user"`},
+			notExpected: "--dangerously-bypass-approvals-and-sandbox",
+		},
+		{
+			name: "unknown", permission: ports.PermissionMode("unknown"),
+			want:        []string{"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="user"`},
+			notExpected: "--dangerously-bypass-approvals-and-sandbox",
 		},
 	}
 
@@ -955,8 +959,7 @@ func TestGetRestoreCommandReadsAgentSessionID(t *testing.T) {
 		"resume",
 		"-c", "check_for_update_on_startup=false",
 		"-c", "notice.hide_rate_limit_model_nudge=true",
-		"--dangerously-bypass-hook-trust",
-		"--ask-for-approval", "on-request",
+		"--ask-for-approval", "on-request", "--sandbox", "workspace-write",
 		"-c", `approvals_reviewer="auto_review"`,
 	}
 	want = append(want, sessionHookFlags(t)...)
@@ -964,7 +967,6 @@ func TestGetRestoreCommandReadsAgentSessionID(t *testing.T) {
 		want = append(want, "--no-alt-screen")
 	}
 	want = append(want,
-		"-c", `projects={`+codexTOMLConfigString(workspace)+`={trust_level="trusted"}}`,
 		"-c", "model_instructions_file="+systemFile,
 		"thread-123",
 		"--", "continue from AO",
@@ -1177,7 +1179,7 @@ func TestDoctorLaunchProbesMirrorLaunchFlags(t *testing.T) {
 	if len(probes) != 2 {
 		t.Fatalf("probes = %d, want 2", len(probes))
 	}
-	if !reflect.DeepEqual(probes[0], []string{"--dangerously-bypass-hook-trust", "--version"}) {
+	if !reflect.DeepEqual(probes[0], []string{"--ask-for-approval", "on-request", "--version"}) {
 		t.Fatalf("flag probe = %#v", probes[0])
 	}
 	override := probes[1]
@@ -1188,7 +1190,6 @@ func TestDoctorLaunchProbesMirrorLaunchFlags(t *testing.T) {
 	for _, want := range []string{
 		"hooks.SessionStart=", "hooks.UserPromptSubmit=", "hooks.PermissionRequest=", "hooks.PostToolUse=", "hooks.SubagentStart=", "hooks.SubagentStop=", "hooks.Stop=",
 		"notice.hide_rate_limit_model_nudge=true",
-		`projects={`,
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("override probe missing %q in %s", want, joined)

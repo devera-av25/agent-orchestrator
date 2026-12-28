@@ -202,7 +202,8 @@ describe("startup harness update notice", () => {
 	});
 
 	it("shows build dates for timestamped versions, which read as neighbouring releases when cut short", () => {
-		expect(friendlyVersion("0.0.1778087986-g7acd91", "en")).toMatch(/^May 6/);
+		const stamp = Math.floor(new Date(2026, 4, 6, 12).getTime() / 1000);
+		expect(friendlyVersion(`0.0.${stamp}-g7acd91`, "en")).toMatch(/^May 6/);
 		expect(friendlyVersion("2.1.292", "en")).toBe("v2.1.292");
 	});
 

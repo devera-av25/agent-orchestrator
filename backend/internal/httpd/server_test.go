@@ -24,6 +24,17 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
+func TestPrimaryListenerRefusesNonLoopbackConfig(t *testing.T) {
+	for _, host := range []string{"", "0.0.0.0", "::", "192.0.2.1", "localhost"} {
+		t.Run(host, func(t *testing.T) {
+			srv, err := NewWithDeps(config.Config{Host: host, Port: 0}, discardLogger(), nil, APIDeps{})
+			if err == nil || srv != nil {
+				t.Fatalf("unsafe or noncanonical bind %q was accepted", host)
+			}
+		})
+	}
+}
+
 func TestHealthProbes(t *testing.T) {
 	router := newTestRouter(config.Config{}, discardLogger(), nil)
 	srv := httptest.NewServer(router)

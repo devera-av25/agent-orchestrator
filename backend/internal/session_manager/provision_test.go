@@ -1488,14 +1488,14 @@ func TestSpawnPermissionPrecedence(t *testing.T) {
 			name                    string
 			base, role, spawn, want domain.PermissionMode
 		}{
-			{"unset", "", "", "", domain.PermissionModeAuto},
+			{"unset", "", "", "", domain.PermissionModeDefault},
 			{"project", domain.PermissionModeDefault, "", "", domain.PermissionModeDefault},
 			{"role", domain.PermissionModeAuto, domain.PermissionModeAcceptEdits, "", domain.PermissionModeAcceptEdits},
 			{"spawn", domain.PermissionModeAuto, domain.PermissionModeAcceptEdits, domain.PermissionModeDefault, domain.PermissionModeDefault},
 		} {
 			t.Run(string(kind)+"/"+tc.name, func(t *testing.T) {
 				cfg := domain.ProjectConfig{AgentConfig: domain.AgentConfig{Permissions: tc.base}, Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Permissions: tc.role}}, Orchestrator: domain.RoleOverride{AgentConfig: domain.AgentConfig{Permissions: tc.role}}}
-				got := applySpawnAgentConfig(effectiveAgentConfig(domain.HarnessCodex, kind, cfg), domain.AgentConfig{Permissions: tc.spawn})
+				got := applySpawnAgentConfig(domain.HarnessCodex, effectiveAgentConfig(domain.HarnessCodex, kind, cfg), domain.AgentConfig{Permissions: tc.spawn})
 				if got.Permissions != tc.want {
 					t.Fatalf("got %q want %q", got.Permissions, tc.want)
 				}
@@ -1525,7 +1525,7 @@ func TestSpawnTerminateOnPRMergePrecedence(t *testing.T) {
 					Worker:       domain.RoleOverride{AgentConfig: domain.AgentConfig{TerminateOnPRMerge: tc.role}},
 					Orchestrator: domain.RoleOverride{AgentConfig: domain.AgentConfig{TerminateOnPRMerge: tc.role}},
 				}
-				got := applySpawnAgentConfig(effectiveAgentConfig(domain.HarnessCodex, kind, cfg), domain.AgentConfig{TerminateOnPRMerge: tc.spawn})
+				got := applySpawnAgentConfig(domain.HarnessCodex, effectiveAgentConfig(domain.HarnessCodex, kind, cfg), domain.AgentConfig{TerminateOnPRMerge: tc.spawn})
 				if (got.TerminateOnPRMerge == nil && tc.want != nil) || (got.TerminateOnPRMerge != nil && tc.want == nil) || (got.TerminateOnPRMerge != nil && *got.TerminateOnPRMerge != *tc.want) {
 					t.Fatalf("got %v want %v", got.TerminateOnPRMerge, tc.want)
 				}
@@ -1735,7 +1735,7 @@ func TestNativeHarnessSpawnPermissionDefault(t *testing.T) {
 		{"explicit request auto", domain.HarnessMastraCode, "", "", domain.PermissionModeAuto, domain.PermissionModeAuto},
 		{"explicit request bypass", domain.HarnessMastraCode, "", "", domain.PermissionModeBypassPermissions, domain.PermissionModeBypassPermissions},
 		{"request native default wins", domain.HarnessMastraCode, domain.PermissionModeAuto, domain.PermissionModeBypassPermissions, domain.PermissionModeDefault, domain.PermissionModeDefault},
-		{"codex unchanged", domain.HarnessCodex, "", "", "", domain.PermissionModeAuto},
+		{"codex safe default", domain.HarnessCodex, "", "", "", domain.PermissionModeDefault},
 		{"claude unchanged", domain.HarnessClaudeCode, "", "", "", domain.PermissionModeAuto},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1747,7 +1747,7 @@ func TestNativeHarnessSpawnPermissionDefault(t *testing.T) {
 				Harness: tc.harness, Kind: domain.KindWorker,
 				AgentConfig: ports.AgentConfig{Permissions: tc.request},
 			}
-			resolved := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project), cfg.AgentConfig)
+			resolved := applySpawnAgentConfig(cfg.Harness, effectiveAgentConfig(cfg.Harness, cfg.Kind, project), cfg.AgentConfig)
 			if resolved.Permissions != tc.want {
 				t.Fatalf("resolved permissions = %q, want %q", resolved.Permissions, tc.want)
 			}

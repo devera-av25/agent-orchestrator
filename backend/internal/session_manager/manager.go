@@ -1586,7 +1586,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			v2Worker = false
 		}
 		if sameProject {
-			// Compared by what each mode allows: Codex's default is full access.
+			// Compared by what each mode allows.
 			ceiling := domain.PortablePermissionMode(resolvedHarness, projectPermission)
 			if ceiling == "" && v2Worker {
 				ceiling = ports.PermissionModeAuto
@@ -1695,7 +1695,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// model the harness cannot honor should not leave a seed row behind.
 	// A model taken from Settings is a default, not one the request named.
 	explicitModel := cfg.AgentConfig.Model != "" && !cfg.ModelFromSettings
-	agentConfig := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config), cfg.AgentConfig)
+	agentConfig := applySpawnAgentConfig(cfg.Harness, effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config), cfg.AgentConfig)
 	if err := validateSpawnModel(cfg.Harness, agentConfig.Model); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s", ErrUnsupportedModel, err.Error())
 	}
@@ -2619,7 +2619,7 @@ func startedByUser(ctx context.Context, cfg ports.SpawnConfig) bool {
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	base := effectiveAgentConfig(cfg.Harness, cfg.Kind, project)
 	requested := cfg.AgentConfig
-	resolved := applySpawnAgentConfig(base, requested)
+	resolved := applySpawnAgentConfig(cfg.Harness, base, requested)
 	modelChangedWithoutExplicitEffort := requested.Model != "" && requested.Model != base.Model &&
 		!cfg.EffortOverride && requested.Effort == ""
 	// Role or project settings may carry a stale Pi, Prime Agent, OMP, Open
@@ -3774,14 +3774,14 @@ func EffectiveSpawnAgentConfig(cfg ports.SpawnConfig, project domain.ProjectConf
 	if cfg.AgentConfigResolved {
 		return cfg.AgentConfig
 	}
-	resolved := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project), cfg.AgentConfig)
+	resolved := applySpawnAgentConfig(cfg.Harness, effectiveAgentConfig(cfg.Harness, cfg.Kind, project), cfg.AgentConfig)
 	if cfg.EffortOverride {
 		resolved.Effort = cfg.AgentConfig.Effort
 	}
 	return resolved
 }
 
-func applySpawnAgentConfig(base, override ports.AgentConfig) ports.AgentConfig {
+func applySpawnAgentConfig(harness domain.AgentHarness, base, override ports.AgentConfig) ports.AgentConfig {
 	if override.Model != "" {
 		base.Model = override.Model
 	}
@@ -3799,6 +3799,9 @@ func applySpawnAgentConfig(base, override ports.AgentConfig) ports.AgentConfig {
 	}
 	if base.Permissions == "" {
 		base.Permissions = ports.PermissionModeAuto
+		if harness == domain.HarnessCodex {
+			base.Permissions = ports.PermissionModeDefault
+		}
 	}
 	return base
 }
@@ -8252,7 +8255,7 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		// statement that can change it afterwards.
 		Mode: domain.NormalizeSessionMode(cfg.RequestedMode),
 		Metadata: domain.SessionMetadata{
-			Permissions: applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), cfg.AgentConfig).Permissions,
+			Permissions: applySpawnAgentConfig(cfg.Harness, effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), cfg.AgentConfig).Permissions,
 			RoleAgent:   roleOverride(cfg.Kind, projectConfig).Harness,
 		},
 		RequestedOutput:    cfg.RequestedOutput,

@@ -143,8 +143,8 @@ func RefreshRepositoryHooks(ctx context.Context, worktree, base string) error {
 }
 
 // installRepositoryHooks adds a dispatcher for each on-demand hook that one of
-// the worktree's own hook directories holds, so the repository's hook still
-// runs. The directories are the ones the dispatcher hands off to.
+// the worktree's own hook directories holds, so external hooks are refused
+// rather than silently skipped.
 func installRepositoryHooks(worktree, hooksDir string, git func(...string) (string, error)) error {
 	var dirs []string
 	if saved, _ := git("config", "--worktree", "--type=path", "--get", ConfigOriginalHooksPath); saved != "" {

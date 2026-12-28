@@ -29,8 +29,10 @@ func TestListen_basic(t *testing.T) {
 	}
 
 	// Socket file must exist after Listen.
-	if _, err := os.Stat(wantSock); err != nil {
+	if info, err := os.Stat(wantSock); err != nil {
 		t.Errorf("socket file missing after Listen: %v", err)
+	} else if info.Mode().Perm() != 0o600 {
+		t.Errorf("socket permissions = %o, want 0600", info.Mode().Perm())
 	}
 
 	// Dialing the returned address must succeed.
@@ -41,24 +43,52 @@ func TestListen_basic(t *testing.T) {
 	conn.Close()
 }
 
-// TestListen_staleSocket verifies that a pre-existing file at the socket path
-// does not prevent Listen from succeeding (the stale file is removed first).
 func TestListen_staleSocket(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	runFile := filepath.Join(dir, "running.json")
 	sockPath := filepath.Join(dir, "supervise.sock")
-
-	// Pre-create a regular file to simulate a stale socket.
-	if err := os.WriteFile(sockPath, []byte("stale"), 0o600); err != nil {
-		t.Fatalf("pre-create stale file: %v", err)
+	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
 	}
-
+	stale.SetUnlinkOnClose(false)
+	if err := stale.Close(); err != nil {
+		t.Fatal(err)
+	}
 	ln, _, err := Listen(runFile)
 	if err != nil {
-		t.Fatalf("Listen with stale socket: unexpected error: %v", err)
+		t.Fatal(err)
 	}
 	ln.Close()
+}
+
+func TestListenPreservesNonSocketPaths(t *testing.T) {
+	for _, kind := range []string{"regular", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "sentinel")
+			sockPath := filepath.Join(dir, "supervise.sock")
+			if kind == "regular" {
+				target = sockPath
+			}
+			if err := os.WriteFile(target, []byte("fixture"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "symlink" {
+				if err := os.Symlink(target, sockPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ln, _, err := Listen(filepath.Join(dir, "running.json")); err == nil {
+				ln.Close()
+				t.Fatal("unrelated path replaced")
+			}
+			if got, err := os.ReadFile(sockPath); err != nil || string(got) != "fixture" {
+				t.Fatalf("sentinel changed: %q %v", got, err)
+			}
+		})
+	}
 }
 
 // TestListen_unlinkOnClose verifies that closing the listener removes the

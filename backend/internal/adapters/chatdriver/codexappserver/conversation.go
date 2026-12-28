@@ -721,8 +721,10 @@ func turnSandboxPolicy(sandbox string) map[string]any {
 		return map[string]any{"type": "workspaceWrite"}
 	case "read-only":
 		return map[string]any{"type": "readOnly"}
-	default:
+	case "danger-full-access":
 		return map[string]any{"type": "dangerFullAccess"}
+	default:
+		return map[string]any{"type": "readOnly"}
 	}
 }
 

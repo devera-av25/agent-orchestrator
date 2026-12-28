@@ -181,7 +181,7 @@ func switchLoosens(r *http.Request) bool {
 	case "", domain.PermissionModeAcceptEdits, domain.PermissionModeAuto:
 		return false
 	}
-	// "default" asks on most agents and is full access on Codex; with no agent named it could be either.
+	// A missing target harness cannot establish the target permission posture.
 	return targetHarness == "" || domain.PortablePermissionMode(targetHarness, mode) == domain.PermissionModeBypassPermissions
 }
 

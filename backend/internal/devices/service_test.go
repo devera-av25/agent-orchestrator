@@ -1615,7 +1615,7 @@ func (e *endableSessions) lookup(_ context.Context, id domain.SessionID) (Sessio
 
 func newEndableService(t *testing.T, dir string, p *fakeProvider, sessions *endableSessions) *Service {
 	t.Helper()
-	svc := newAvailable(Config{DataDir: dir, Provider: p, Sessions: sessions.lookup, Now: func() time.Time { return time.Unix(1, 0) }})
+	svc := newAvailable(Config{DataDir: dir, Provider: p, MemoryBudget: 3 * iosDeviceMemory, Sessions: sessions.lookup, Now: func() time.Time { return time.Unix(1, 0) }})
 	if _, err := svc.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -2064,7 +2064,7 @@ func TestABootDuringRetirementKeepsTheNewRecords(t *testing.T) {
 			t.Error(err)
 		}
 	}}
-	svc = newAvailable(Config{DataDir: t.TempDir(), Provider: provider, Sessions: sessions.lookup})
+	svc = newAvailable(Config{DataDir: t.TempDir(), Provider: provider, MemoryBudget: 3 * iosDeviceMemory, Sessions: sessions.lookup})
 	if _, err := svc.Setup(ctx); err != nil {
 		t.Fatal(err)
 	}

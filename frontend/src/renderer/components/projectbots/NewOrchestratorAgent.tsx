@@ -55,7 +55,7 @@ export function useOrchestratorAgentChoices({ cloud, hostId }: { cloud: boolean;
 			if (choice.unavailable || !permissionModes) return choice;
 			if (permissionModes.unavailable.has(choice.id)) return { ...choice, unavailable: t("agentSwitch.chatUnavailable") };
 			const modes = permissionModes.modes.get(choice.id);
-			const starts = settings?.harnessDefaults?.[choice.id]?.permissions || "auto";
+			const starts = settings?.harnessDefaults?.[choice.id]?.permissions || (choice.id === "codex" ? "default" : "auto");
 			return modes && !modes.includes(starts) ? { ...choice, unavailable: t("agentSwitch.orchestratorUnsupported") } : choice;
 		});
 	}, [cloud, cloudChat, connections.data, localChoices, permissionModes, settings?.harnessDefaults, t]);

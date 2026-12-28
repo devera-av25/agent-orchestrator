@@ -672,7 +672,8 @@ describe("CloudWorkspaceExplorer", () => {
 		sendSessionMessage.mockReset().mockResolvedValue({});
 		renderExplorer();
 		await userEvent.click((await screen.findAllByRole("button", { name: "Add feedback" }))[0]);
-		expect(await screen.findByPlaceholderText("Describe what the agent should change")).toHaveFocus();
+		const input = await screen.findByPlaceholderText("Describe what the agent should change");
+		await waitFor(() => expect(input).toHaveFocus());
 		await userEvent.keyboard("Rename this file{Meta>}{Enter}{/Meta}");
 		await waitFor(() => expect(sendSessionMessage).toHaveBeenCalledWith("org-1", "session-1", { text: expect.stringContaining("Rename this file") }));
 	});

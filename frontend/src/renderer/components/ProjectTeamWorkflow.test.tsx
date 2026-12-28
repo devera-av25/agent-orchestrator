@@ -11,7 +11,7 @@ describe("team knowledge probe", () => {
  it("refreshes only the chosen existing Architect and displays actual native counts", async () => {
   const member = {id:"a1",name:"Architect",role:"Plan"};
   const project = {id:"p1",config:{teamMembers:[member]}} as components["schemas"]["Project"];
-  const session = {id:"p1-1",teamMemberId:"a1",displayName:"Existing chat",displayStatus:"idle"} as components["schemas"]["ControllersSessionView"];
+  const session = {id:"p1-1",teamMemberId:"a1",displayName:"Existing chat",displayStatus:"Idle"} as unknown as components["schemas"]["ControllersSessionView"];
   mocks.get.mockResolvedValue({data:{state:"idle",turnIds:[]}});
   mocks.post.mockResolvedValue({data:{inventoryKnown:true,advertised:true,callSucceeded:true,nodes:5,edges:4,detail:"Native call succeeded"}});
   const qc = new QueryClient({defaultOptions:{queries:{retry:false}}});

@@ -23,12 +23,13 @@ export function ProjectTeamRoster({ project, onSaved }: { project: Project; onSa
 	const [draft, setDraft] = useState<TeamMember>();
 	const [brief, setBrief] = useState("");
 	const [pending, setPending] = useState(false);
+	const [modelValid, setModelValid] = useState(true);
 	const [error, setError] = useState("");
 	const [requestId, setRequestId] = useState<string>();
 	const members = project.config?.teamMembers ?? [];
 	const saved = members.find((member) => member.id === draft?.id);
 	const dirty = draft && JSON.stringify(draft) !== JSON.stringify(saved);
-	const edit = (member: TeamMember) => { setDraft({ ...member }); setBrief(""); setRequestId(undefined); setError(""); };
+	const edit = (member: TeamMember) => { setDraft({ ...member }); setModelValid(true); setBrief(""); setRequestId(undefined); setError(""); };
 	const update = (field: "name" | "role" | "model" | "effort" | "instructions", value: string) => {
 		setDraft((current) => current && { ...current, [field]: value });
 	};
@@ -84,12 +85,12 @@ export function ProjectTeamRoster({ project, onSaved }: { project: Project; onSa
 			<label className="text-sm">{t("team.role")}<Input maxLength={128} value={draft.role} disabled={pending} onChange={(event) => update("role", event.target.value)} /></label>
 			<div className="flex flex-col gap-1">
 				<span className="text-sm">{t("newTask.model")} · {t("settings.models.effort")}</span>
-				{!pending ? <AgentModelField role="default" agentId="codex" projectId={project.id} model={draft.model ?? ""} savedModel={saved?.model} mode="" effort={draft.effort ?? ""} onModelChange={(value) => update("model", value)} onModeChange={() => {}} onEffortChange={(value) => update("effort", value)} pinCatalogDefaults /> : null}
+				{!pending ? <AgentModelField role="default" agentId="codex" projectId={project.id} model={draft.model ?? ""} savedModel={saved?.model} mode="" effort={draft.effort ?? ""} onModelChange={(value) => update("model", value)} onModeChange={() => {}} onEffortChange={(value) => update("effort", value)} onValidityChange={setModelValid} pinCatalogDefaults /> : null}
 				<Button size="sm" variant="quiet" type="button" disabled={pending} onClick={() => setDraft((current) => current && { ...current, model: "", effort: "" })}>{t("team.useDefaults")}</Button>
 			</div>
 			<label className="text-sm">{t("settings.project.instructions")}<Textarea maxLength={8192} value={draft.instructions ?? ""} disabled={pending} onChange={(event) => update("instructions", event.target.value)} /></label>
 			<div className="flex flex-wrap gap-2">
-				<Button type="button" disabled={pending || !dirty || !draft.name.trim() || !draft.role.trim()} onClick={() => void save({ ...draft, name: draft.name.trim(), role: draft.role.trim(), model: draft.model?.trim(), effort: draft.effort?.trim() })}>{t("team.save")}</Button>
+				<Button type="button" disabled={pending || !modelValid || !dirty || !draft.name.trim() || !draft.role.trim()} onClick={() => void save({ ...draft, name: draft.name.trim(), role: draft.role.trim(), model: draft.model?.trim(), effort: draft.effort?.trim() })}>{t("team.save")}</Button>
 				{saved ? <Button type="button" variant="secondary" disabled={pending || Boolean(dirty)} onClick={() => void save({ ...saved, archived: !saved.archived })}>{t(saved.archived ? "team.restore" : "team.archive")}</Button> : null}
 			</div>
 			{saved && !saved.archived && !dirty ? <>

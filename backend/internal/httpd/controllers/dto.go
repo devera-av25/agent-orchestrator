@@ -612,7 +612,7 @@ type WorkspaceResolveQuery struct {
 }
 
 type OpenLocalMemoryRequest struct {
-	Scope string `json:"scope" enum:"shared,session"`
+	Scope string `json:"scope" enum:"shared,session,member"`
 }
 
 // MemoryFileQuery is the query string accepted by GET /api/v1/sessions/{sessionId}/memory/file.
@@ -1766,6 +1766,7 @@ type SendSessionMessageResponse struct {
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
 type DelegateTaskRequest struct {
+	TeamMemberID    string           `json:"teamMemberId,omitempty" maxLength:"36"`
 	ClientRequestID string           `json:"clientRequestId,omitempty" maxLength:"128"`
 	ProjectID       domain.ProjectID `json:"projectId"`
 	Brief           string           `json:"brief" maxLength:"102400"`

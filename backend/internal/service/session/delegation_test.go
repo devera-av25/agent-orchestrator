@@ -627,3 +627,32 @@ func TestStandaloneAndScratchRefineTitleWithImageAttachments(t *testing.T) {
 		}
 	})
 }
+
+func TestTeamMemberDelegateUsesNativeCodexWithoutBackgroundNaming(t *testing.T) {
+	st := newFakeStore()
+	member := domain.TeamMember{ID: "a1111111-1111-4111-8111-111111111111", Name: "Reviewer", Role: "Review", Model: "codex-model", Effort: "high"}
+	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Config: domain.ProjectConfig{TeamMembers: []domain.TeamMember{member}}}
+	cmd := &fakeCommander{}
+	svc := &Service{store: st, manager: cmd}
+	in := DelegateTaskInput{ProjectID: "ao", Brief: "Review fixture", TeamMemberID: member.ID, ApprovalMode: domain.PermissionModeBypassPermissions}
+	if _, err := svc.DelegateTask(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	cfg := cmd.spawnedCfg
+	if cfg.TeamMemberID != member.ID || cfg.Harness != domain.HarnessCodex || cfg.RequestedMode != domain.SessionModeChat || cfg.AgentConfig.Permissions != domain.PermissionModeAcceptEdits || cfg.AgentConfig.Model != member.Model || cfg.AgentConfig.Effort != member.Effort || cfg.NameFromPrompt || len(cmd.backgroundCalls) != 0 || cfg.DisplayName != "Reviewer: Review fixture" {
+		t.Fatalf("invalid team launch: %+v, background=%v", cfg, cmd.backgroundCalls)
+	}
+	in.TaskPreparation = "prepared"
+	if _, err := svc.DelegateTask(context.Background(), in); err == nil {
+		t.Fatal("team launch reused a prepared agent")
+	}
+	in.TaskPreparation = ""
+	member.Archived = true
+	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Config: domain.ProjectConfig{TeamMembers: []domain.TeamMember{member}}}
+	if _, err := svc.DelegateTask(context.Background(), in); err == nil {
+		t.Fatal("archived member launched")
+	}
+	if cmd.spawnCalls != 1 {
+		t.Fatalf("spawn calls: %d", cmd.spawnCalls)
+	}
+}

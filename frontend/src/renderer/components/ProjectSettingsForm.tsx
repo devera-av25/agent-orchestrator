@@ -34,6 +34,7 @@ import { OrchestratorLookSettings } from "./projectbots/OrchestratorLookSettings
 import { OrchestratorReposSettings } from "./projectbots/OrchestratorReposSettings";
 import { SettingsRow } from "./settings/SettingsRow";
 import { Button } from "./ui/button";
+import { ProjectTeamRoster } from "./ProjectTeamRoster";
 
 type Project = components["schemas"]["Project"];
 type ProjectConfig = components["schemas"]["ProjectConfig"];
@@ -314,7 +315,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		}
 		const { data, error } = await client.PUT("/api/v1/projects/{id}", {
 			params: { path: { id: projectId } },
-			body: { displayName: asOrchestrator ? project.name : displayName, config: next },
+			body: { displayName: asOrchestrator ? project.name : displayName, config: { ...next, teamMembers: undefined } },
 		});
 		if (error) throw apiErrorException(error);
 		const stored = data?.project?.config?.orchestrator;
@@ -359,11 +360,14 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={projectId} target={hostId ? { hostId } : {}} name={project.identity?.name ?? project.name} look={project.identity?.color} /> : undefined}
 		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={projectId} target={hostId ? { hostId } : {}} identity={project.identity} onSaved={() => void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) })} /> : undefined}
 		repositories={asOrchestrator && workspace ? <OrchestratorReposSettings workspace={workspace} name={project.identity?.name ?? project.name} color={project.identity?.color} target={hostId ? { hostId } : {}} /> : undefined}
-		generalExtra={workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
+		generalExtra={<>
+		{!hostId && !isScratchProject ? <ProjectTeamRoster project={project} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} /> : null}
+		{workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
 			<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>
 				<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>{t("sessionImport.menuItem")}</Button>
 			</SettingsRow>
-		</SettingsSection> : undefined}
+		</SettingsSection> : null}
+		</>}
 		renderAgent={(props) => <LocalAgentPicker {...props} projectId={projectId} hostId={hostId} agentsQuery={agentsQuery} />} />
 	</>;
 }

@@ -101,18 +101,19 @@ export function SessionFileExplorer({ workspacePending = false, ...props }: Sess
 function LocalMemoryActions({ sessionId, onOpenFile }: { sessionId: string; onOpenFile: NonNullable<SessionFileExplorerProps["onOpenFile"]> }) {
 	const { t } = useTranslation();
 	const memory = useMutation({
-		mutationFn: (scope: "shared" | "session") => openLocalMemory(sessionId, scope),
+		mutationFn: (scope: "shared" | "session" | "member") => openLocalMemory(sessionId, scope),
 	});
-	const open = (scope: "shared" | "session") => memory.mutate(scope, {
-		onSuccess: ({ path, rootId }) => onOpenFile(path, { source: { kind: "memory", rootId, label: t(scope === "shared" ? "files.localMemoryShared" : "files.localMemorySession") }, center: true, editing: true, mode: "file" }),
+	const open = (scope: "shared" | "session" | "member") => memory.mutate(scope, {
+		onSuccess: ({ path, rootId }) => onOpenFile(path, { source: { kind: "memory", rootId, label: t(scope === "shared" ? "files.localMemoryShared" : scope === "member" ? "files.localMemoryMember" : "files.localMemorySession") }, center: true, editing: true, mode: "file" }),
 	});
 	return (
 		<div className="shrink-0 border-b border-border px-3 py-1">
 			<div className="flex flex-wrap gap-1">
 				<Button disabled={memory.isPending} onClick={() => open("shared")} size="sm" type="button" variant="ghost">{t("files.localMemoryShared")}</Button>
 				<Button disabled={memory.isPending} onClick={() => open("session")} size="sm" type="button" variant="ghost">{t("files.localMemorySession")}</Button>
+				<Button disabled={memory.isPending} onClick={() => open("member")} size="sm" type="button" variant="ghost">{t("files.localMemoryMember")}</Button>
 			</div>
-			{memory.isError ? <p role="alert" className="text-caption text-destructive">{t("files.localMemoryError")}</p> : null}
+			{memory.isError ? <p role="alert" className="text-caption text-destructive">{memory.error instanceof Error ? memory.error.message : t("files.localMemoryError")}</p> : null}
 		</div>
 	);
 }

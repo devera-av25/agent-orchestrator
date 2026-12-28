@@ -3524,3 +3524,32 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromOSManagedPolicy(t *testing.
 		})
 	}
 }
+
+func TestTeamMemberNativeChatUsesRoleAndSafePermission(t *testing.T) {
+	st := newFakeStore()
+	config := testRoleAgents()
+	member := domain.TeamMember{ID: "a1111111-1111-4111-8111-111111111111", Name: "Engineer", Role: "Implement", Instructions: "Only change the fixture."}
+	config.TeamMembers = []domain.TeamMember{member}
+	config.AgentConfig.Model = "do-not-inherit"
+	config.AgentConfig.Permissions = domain.PermissionModeBypassPermissions
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: config}
+	chat := &recordingLauncher{}
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, Chat: chat, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }})
+	rec, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat, TeamMemberID: member.ID, Prompt: "Do fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chat.started) != 1 || chat.started[0].Permissions != domain.PermissionModeAcceptEdits || len(chat.turns) != 1 || len(chat.background) != 0 {
+		t.Fatalf("launch or turn count incorrect: %+v", chat)
+	}
+	if !strings.Contains(chat.started[0].SystemPrompt, "Team identity: Engineer") || !strings.Contains(chat.started[0].SystemPrompt, member.Instructions) {
+		t.Fatal("native launch missing profile instructions")
+	}
+	member.Name = "Senior engineer"
+	config.TeamMembers = []domain.TeamMember{member}
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: config}
+	prompt, err := m.buildSystemPrompt(t.Context(), domain.KindWorker, "mer", rec.ID, "", true)
+	if err != nil || !strings.Contains(prompt, "Team identity: Senior engineer") {
+		t.Fatalf("recomputed identity: %v %s", err, prompt)
+	}
+}

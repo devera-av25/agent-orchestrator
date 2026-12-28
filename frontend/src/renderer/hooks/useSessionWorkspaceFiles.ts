@@ -906,7 +906,7 @@ export async function updateSessionWorkspaceFile({
 	return data as WorkspaceFileDetail;
 }
 
-export async function openLocalMemory(sessionId: string, scope: "shared" | "session") {
+export async function openLocalMemory(sessionId: string, scope: "shared" | "session" | "member") {
 	const { data, error } = await clientForSessionHost().POST("/api/v1/sessions/{sessionId}/memory/local", {
 		params: { path: { sessionId } },
 		body: { scope },

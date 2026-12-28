@@ -45,6 +45,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
 )
 
@@ -1518,7 +1519,19 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			project.Config.Worker.Harness = cfg.Harness
 		}
 	}
-	cfg = m.withSavedModelDefault(ctx, cfg, project.Config)
+	if cfg.TeamMemberID != "" {
+		member, found := project.Config.TeamMember(cfg.TeamMemberID)
+		if !found || member.Archived || cfg.Kind != domain.KindWorker || cfg.Harness != domain.HarnessCodex || cfg.RequestedMode != domain.SessionModeChat || cfg.TaskPreparation != "" || project.Kind.WithDefault() == domain.ProjectKindScratch {
+			return domain.SessionRecord{}, 0, 0, errors.New("invalid team identity launch")
+		}
+		cfg.AgentConfig = ports.AgentConfig{Model: member.Model, Effort: member.Effort, Permissions: domain.PermissionModeAcceptEdits}
+		cfg.EffortOverride = true
+		cfg.NameFromPrompt = false
+		project.Config.AgentConfig.Model, project.Config.AgentConfig.Effort, project.Config.AgentConfig.Mode = "", "", ""
+		project.Config.Worker.AgentConfig.Model, project.Config.Worker.AgentConfig.Effort, project.Config.Worker.AgentConfig.Mode = "", "", ""
+	} else {
+		cfg = m.withSavedModelDefault(ctx, cfg, project.Config)
+	}
 	if err := m.repairOwnedRoot(ctx, project); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: recreate project root: %w", err)
 	}
@@ -1871,6 +1884,17 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 	}
 	id := rec.ID
+	if cfg.TeamMemberID != "" {
+		member, found := project.Config.TeamMember(cfg.TeamMemberID)
+		if !found || member.Archived || prep != nil {
+			m.rollbackSpawnSeedRow(ctx, id)
+			return domain.SessionRecord{}, 0, 0, errors.New("team identity is no longer available")
+		}
+		if err := teamidentity.Bind(m.dataDir, cfg.ProjectID, id, rec.CreatedAt, member.ID); err != nil {
+			m.rollbackSpawnSeedRow(ctx, id)
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("bind team identity: %w", err)
+		}
+	}
 	earlyAccountMatched := m.hasMatchingEarlyAccount(prep, id, cfg.Harness, cfg.AgentAccountID, project.Config.Env)
 	if (m.agentAccounts != nil || cfg.AgentAccountID != "") && !earlyAccountMatched {
 		err := ports.ErrAgentAccountUnknown
@@ -8594,6 +8618,15 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			return "", err
 		}
 		cfg.ProjectRules = rules
+		if memberID, bindErr := teamidentity.Read(m.dataDir, projectID, sessionID, rec.CreatedAt); bindErr != nil {
+			return "", errors.Errorf("read team identity: %w", bindErr)
+		} else if memberID != "" {
+			member, found := project.Config.TeamMember(memberID)
+			if !found {
+				return "", errors.New("team identity is missing from its project")
+			}
+			cfg.AdditionalSections = append(cfg.AdditionalSections, "Team identity: "+member.Name+"\nRole: "+member.Role+"\n"+member.Instructions)
+		}
 		if rec.CloudOrigin != nil && rec.CloudOrigin.Walled {
 			return walledSystemPrompt(rules, userTimeZone(ctx, m.dataDir)), nil
 		}

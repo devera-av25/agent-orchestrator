@@ -12,9 +12,13 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 )
 
@@ -269,6 +273,10 @@ func (c *ProjectsController) setConfig(w http.ResponseWriter, r *http.Request) {
 	var in projectsvc.SetConfigInput
 	if err := decodeJSONStrict(r, &in); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if in.Config.TeamMembers != nil && (requestscope.IsLAN(r.Context()) || caller.From(r.Context()) != "" || access.CallerFrom(r.Context()).Grant != nil) {
+		envelope.WriteError(w, r, apierr.Forbidden("TEAM_CONFIG_USER_ONLY", "Team settings must be changed by a local user"))
 		return
 	}
 	p, err := c.Mgr.SetConfig(r.Context(), projectID(r), in)

@@ -37,6 +37,11 @@ func encodeConfigOver(stored sql.NullString, cfg domain.ProjectConfig) (sql.Null
 			return sql.NullString{}, errors.Errorf("re-read encoded project config: %w", err)
 		}
 	}
+	if cfg.TeamMembers == nil {
+		if roster, ok := old["teamMembers"]; ok {
+			next["teamMembers"] = roster
+		}
+	}
 	merged, err := keepUnknownFields(old, next, reflect.TypeFor[domain.ProjectConfig]())
 	if err != nil {
 		return sql.NullString{}, err

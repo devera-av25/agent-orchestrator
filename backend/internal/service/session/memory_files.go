@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 )
 
 var claudeProjectKeyNonAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
@@ -144,7 +145,7 @@ func (s *Service) sessionMemoryRoots(ctx context.Context, rec domain.SessionReco
 		}
 	}
 	if hasProject {
-		roots = append(roots, s.localMemoryRoots(rec)...)
+		roots = append(roots, s.localMemoryRoots(rec, project.Config)...)
 	}
 	return roots
 }
@@ -154,8 +155,11 @@ func memoryScopeKey(id string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func localMemorySegments(rec domain.SessionRecord, scope string) []string {
+func localMemorySegments(rec domain.SessionRecord, scope string, memberID ...string) []string {
 	base := []string{"local-memory", "projects", memoryScopeKey(string(rec.ProjectID))}
+	if scope == "member" && len(memberID) > 0 {
+		return append(base, "members", memoryScopeKey(memberID[0]))
+	}
 	if scope == "shared" {
 		return append(base, "shared")
 	}
@@ -163,19 +167,29 @@ func localMemorySegments(rec domain.SessionRecord, scope string) []string {
 }
 
 func (s *Service) OpenLocalMemory(ctx context.Context, id domain.SessionID, scope string) (WorkspacePathResolution, error) {
-	if scope != "shared" && scope != "session" {
-		return WorkspacePathResolution{}, apierr.Invalid("INVALID_MEMORY_SCOPE", "Memory scope must be shared or session", nil)
+	if scope != "shared" && scope != "session" && scope != "member" {
+		return WorkspacePathResolution{}, apierr.Invalid("INVALID_MEMORY_SCOPE", "Memory scope must be shared, session or member", nil)
 	}
 	rec, err := s.sessionWorkspaceRecord(ctx, id)
 	if err != nil {
 		return WorkspacePathResolution{}, err
 	}
-	_, ok, err := s.sessionProject(ctx, rec)
+	project, ok, err := s.sessionProject(ctx, rec)
 	if err != nil {
 		return WorkspacePathResolution{}, err
 	}
 	if !ok || !filepath.IsAbs(s.dataDir) || rec.ProjectID == "" {
 		return WorkspacePathResolution{}, apierr.NotFound("MEMORY_PROJECT_NOT_FOUND", "Local project memory is not available")
+	}
+	memberID := ""
+	if scope == "member" {
+		memberID, err = teamidentity.Read(s.dataDir, rec.ProjectID, rec.ID, rec.CreatedAt)
+		if err != nil {
+			return WorkspacePathResolution{}, errors.Errorf("read team identity: %w", err)
+		}
+		if _, found := project.Config.TeamMember(memberID); !found {
+			return WorkspacePathResolution{}, apierr.Invalid("TEAM_MEMBER_REQUIRED", "This session is not assigned to a team identity", nil)
+		}
 	}
 	s.workspaceEditsMu.Lock()
 	defer s.workspaceEditsMu.Unlock()
@@ -186,7 +200,7 @@ func (s *Service) OpenLocalMemory(ctx context.Context, id domain.SessionID, scop
 	}
 	defer func() { _ = root.Close() }()
 	rel := ""
-	for _, segment := range localMemorySegments(rec, scope) {
+	for _, segment := range localMemorySegments(rec, scope, memberID) {
 		rel = filepath.Join(rel, segment)
 		if err := root.Mkdir(rel, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return WorkspacePathResolution{}, errors.Errorf("create local memory directory: %w", err)
@@ -213,13 +227,18 @@ func (s *Service) OpenLocalMemory(ctx context.Context, id domain.SessionID, scop
 	return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindMemory, Path: name, RootID: memoryRootID(filepath.Join(s.dataDir, rel))}, nil
 }
 
-func (s *Service) localMemoryRoots(rec domain.SessionRecord) []memoryRoot {
+func (s *Service) localMemoryRoots(rec domain.SessionRecord, config domain.ProjectConfig) []memoryRoot {
 	if !filepath.IsAbs(s.dataDir) || rec.ProjectID == "" || rec.ID == "" {
 		return nil
 	}
 	var roots []memoryRoot
-	for _, scope := range []string{"shared", "session"} {
-		segments := localMemorySegments(rec, scope)
+	scopes := []string{"shared", "session"}
+	memberID, err := teamidentity.Read(s.dataDir, rec.ProjectID, rec.ID, rec.CreatedAt)
+	if _, found := config.TeamMember(memberID); err == nil && found {
+		scopes = append(scopes, "member")
+	}
+	for _, scope := range scopes {
+		segments := localMemorySegments(rec, scope, memberID)
 		dir := s.dataDir
 		valid := true
 		for _, segment := range segments {

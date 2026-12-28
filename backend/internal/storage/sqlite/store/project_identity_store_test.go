@@ -376,3 +376,21 @@ func TestReadOnlySourceFromBeforeDefaultColorsListsItsProjects(t *testing.T) {
 		t.Fatalf("projects from an older source = %+v, %v; want web with no default color", projects, err)
 	}
 }
+
+func TestTeamMembersSurviveLegacyProjectConfigSave(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	seedProject(t, s, "web")
+	member := domain.TeamMember{ID: "a1111111-1111-4111-8111-111111111111", Name: "Engineer", Role: "Build"}
+	read, _, _ := s.GetProject(ctx, "web")
+	if _, err := s.ReplaceProjectConfigAt(ctx, "web", read.ConfigRevision, domain.ProjectConfig{TeamMembers: []domain.TeamMember{member}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplaceProjectConfig(ctx, "web", domain.ProjectConfig{AgentRules: "legacy settings"}); err != nil {
+		t.Fatal(err)
+	}
+	fresh, _, _ := s.GetProject(ctx, "web")
+	if got, ok := fresh.Config.TeamMember(member.ID); !ok || got != member || fresh.Config.AgentRules != "legacy settings" {
+		t.Fatalf("roster lost: %+v", fresh.Config)
+	}
+}

@@ -29,6 +29,7 @@ const (
 // may be empty to open an idle worker that the user can instruct later. Empty
 // RequestedAgent means the spawn uses the project's worker-agent default.
 type DelegateTaskInput struct {
+	TeamMemberID      string
 	ProjectID         domain.ProjectID
 	Brief             string
 	BaseBranch        string
@@ -145,6 +146,20 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 	}
 
 	spawnCfg := taskSpawnConfig(in)
+	if in.TeamMemberID != "" {
+		member, found := project.Config.TeamMember(in.TeamMemberID)
+		if !found || member.Archived || project.Kind.WithDefault() == domain.ProjectKindScratch {
+			return DelegateTaskOutcome{}, apierr.Invalid("INVALID_TEAM_MEMBER", "Choose an active team identity in a repository project", nil)
+		}
+		if in.TaskPreparation != "" || in.RequestedAgent != "" && in.RequestedAgent != domain.HarnessCodex || in.RequestedMode != "" && in.RequestedMode != domain.SessionModeChat || in.FastMode {
+			return DelegateTaskOutcome{}, apierr.Invalid("INVALID_TEAM_LAUNCH", "Team identities require a direct Codex Chat launch without preparation or fast mode", nil)
+		}
+		spawnCfg.TeamMemberID = member.ID
+		spawnCfg.Harness = domain.HarnessCodex
+		spawnCfg.RequestedMode = domain.SessionModeChat
+		spawnCfg.AgentConfig = ports.AgentConfig{Model: member.Model, DefaultModel: member.Model == "", Effort: member.Effort, Permissions: domain.PermissionModeAcceptEdits}
+		spawnCfg.EffortOverride = true
+	}
 	spawnCfg.ClientRequestID = in.ClientRequestID
 	spawnCfg.ClientRequestHash = in.ClientRequestHash
 	spawnCfg.BaseBranch = in.BaseBranch
@@ -153,6 +168,12 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 	spawnCfg.Prompt = prompt
 	spawnCfg.DisplayName = delegatedTaskDisplayName(domain.WithoutRelayHeader(in.Brief))
 	spawnCfg.NameFromPrompt = (prompt != "" || len(in.Attachments) > 0) && in.Branch == "" && project.Kind.WithDefault() != domain.ProjectKindScratch
+	if in.TeamMemberID != "" {
+		member, _ := project.Config.TeamMember(in.TeamMemberID)
+		spawnCfg.DisplayName = delegatedTaskDisplayName(member.Name + ": " + in.Brief)
+		spawnCfg.DisplayNameExplicit = true
+		spawnCfg.NameFromPrompt = false
+	}
 	spawnCfg.Attachments = in.Attachments
 	spawnCfg.TaskPreparation = in.TaskPreparation
 	// This is the desktop's new-task path: there is a UI waiting to navigate

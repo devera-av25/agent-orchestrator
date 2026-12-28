@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 )
 
 func memoryFixture(t *testing.T) (*Service, string, string, string) {
@@ -302,5 +303,67 @@ func TestLocalMemoryScopes(t *testing.T) {
 	}
 	if _, err := svc.OpenLocalMemory(ctx, "ao-1", "session"); err == nil {
 		t.Fatal("symlink root provisioned")
+	}
+}
+
+func TestTeamMemberMemoryAcrossSessionsAndRename(t *testing.T) {
+	svc, _, _, _ := memoryFixture(t)
+	svc.dataDir = t.TempDir()
+	store := svc.store.(*fakeStore)
+	first := domain.TeamMember{ID: "a1111111-1111-4111-8111-111111111111", Name: "Engineer", Role: "Implement"}
+	second := domain.TeamMember{ID: "b2222222-2222-4222-8222-222222222222", Name: "Reviewer", Role: "Review"}
+	project := store.projects["proj-1"]
+	project.Config.TeamMembers = []domain.TeamMember{first, second}
+	store.projects["proj-1"] = project
+	rec := store.sessions["ao-1"]
+	for i, id := range []domain.SessionID{"ao-1", "ao-2", "ao-3", "ao-4"} {
+		rec.ID = id
+		store.sessions[id] = rec
+		if i == 3 {
+			continue
+		}
+		member := first.ID
+		if i == 2 {
+			member = second.ID
+		}
+		if err := teamidentity.Bind(svc.dataDir, rec.ProjectID, rec.ID, rec.CreatedAt, member); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	res, err := svc.OpenLocalMemory(ctx, "ao-1", "member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := svc.GetMemoryFile(ctx, "ao-1", res.Path, res.RootID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateMemoryFile(ctx, "ao-1", UpdateWorkspaceFileInput{Path: res.Path, Content: "remember", ExpectedFileFingerprint: file.FileFingerprint}, res.RootID); err != nil {
+		t.Fatal(err)
+	}
+	first.Name, first.Archived = "Senior engineer", true
+	project.Config.TeamMembers[0] = first
+	store.projects["proj-1"] = project
+	reopened := &Service{store: store, dataDir: svc.dataDir}
+	got, err := reopened.OpenLocalMemory(ctx, "ao-2", "member")
+	if err != nil || got.RootID != res.RootID {
+		t.Fatalf("same agent after rename/archive: %+v %v", got, err)
+	}
+	file, err = reopened.GetMemoryFile(ctx, "ao-2", got.Path, got.RootID)
+	if err != nil || file.Content != "remember" {
+		t.Fatalf("memory: %+v %v", file, err)
+	}
+	for _, id := range []domain.SessionID{"ao-3", "ao-4"} {
+		if _, err := reopened.GetMemoryFile(ctx, id, res.Path, res.RootID); err == nil {
+			t.Fatalf("identity memory exposed to %s", id)
+		}
+	}
+	if _, err := reopened.OpenLocalMemory(ctx, "ao-4", "member"); err == nil {
+		t.Fatal("unassigned session opened identity memory")
+	}
+	other, err := reopened.OpenLocalMemory(ctx, "ao-3", "member")
+	if err != nil || other.RootID == res.RootID {
+		t.Fatalf("different agent: %+v %v", other, err)
 	}
 }

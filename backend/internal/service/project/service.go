@@ -925,6 +925,7 @@ func remoteHost(remote string) string {
 // UpdateSettings atomically replaces the project's stored display name and
 // config. Both values are validated before a single database update.
 func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in UpdateSettingsInput) (Project, error) {
+	in.Config.TeamMembers = nil
 	if err := validateProjectID(id); err != nil {
 		return Project{}, err
 	}
@@ -998,6 +999,17 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if !ok || !row.ArchivedAt.IsZero() {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	if in.Config.TeamMembers != nil {
+		if in.BaseRevision == "" || in.BaseRevision != row.ConfigRevision {
+			return Project{}, apierr.Conflict("PROJECT_CONFIG_CHANGED", "Read the latest project config before changing its team", nil)
+		}
+		for _, member := range row.Config.TeamMembers {
+			if _, found := in.Config.TeamMember(member.ID); !found {
+				return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", "Archive identities instead of deleting them", nil)
+			}
+		}
+	}
+
 	if row.Kind.WithDefault() == domain.ProjectKindScratch {
 		if err := validateScratchProjectConfig(in.Config); err != nil {
 			return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)

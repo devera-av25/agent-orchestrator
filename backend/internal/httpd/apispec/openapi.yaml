@@ -32978,6 +32978,9 @@ components:
           type: string
         taskPreparation:
           type: string
+        teamMemberId:
+          maxLength: 36
+          type: string
       required:
       - projectId
       - brief
@@ -33616,6 +33619,27 @@ components:
       - revision
       - selection
       - sourceRole
+      type: object
+    DomainTeamMember:
+      properties:
+        archived:
+          type: boolean
+        effort:
+          type: string
+        id:
+          type: string
+        instructions:
+          type: string
+        model:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+      required:
+      - id
+      - name
+      - role
       type: object
     EditConversationMessageRequest:
       properties:
@@ -35901,6 +35925,7 @@ components:
           enum:
           - shared
           - session
+          - member
           type: string
       required:
       - scope
@@ -36575,6 +36600,10 @@ components:
         symlinks:
           items:
             type: string
+          type: array
+        teamMembers:
+          items:
+            $ref: '#/components/schemas/DomainTeamMember'
           type: array
         terminateOnPrMerge:
           type:

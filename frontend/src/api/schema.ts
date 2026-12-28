@@ -11264,6 +11264,7 @@ export interface components {
             model?: string;
             projectId: string;
             taskPreparation?: string;
+            teamMemberId?: string;
         };
         DelegateTaskResponse: {
             ok: boolean;
@@ -11523,6 +11524,15 @@ export interface components {
             selection: string;
             snapshot?: components["schemas"]["ChatExcerptSnapshot"];
             sourceRole: string;
+        };
+        DomainTeamMember: {
+            archived?: boolean;
+            effort?: string;
+            id: string;
+            instructions?: string;
+            model?: string;
+            name: string;
+            role: string;
         };
         EditConversationMessageRequest: {
             clientMessageId?: string;
@@ -12386,7 +12396,7 @@ export interface components {
         };
         OpenLocalMemoryRequest: {
             /** @enum {string} */
-            scope: "shared" | "session";
+            scope: "shared" | "session" | "member";
         };
         OpenSessionDeviceRequest: {
             /** @description Simulator UDID, emulator serial, or device name. */
@@ -12668,6 +12678,7 @@ export interface components {
             sessionPrefix?: string;
             silentWorkers?: string;
             symlinks?: string[];
+            teamMembers?: components["schemas"]["DomainTeamMember"][];
             terminateOnPrMerge?: null | boolean;
             trackerIntake?: components["schemas"]["TrackerIntakeConfig"];
             worker?: components["schemas"]["RoleOverride"];

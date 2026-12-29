@@ -73,6 +73,12 @@ class AcceptanceTest(unittest.TestCase):
                     "turns": [{"id": "turn", "state": "completed"}]}
         self.assertFalse(next(acceptance.message_checks({"architect": snapshot}))[1])
 
+    def test_workforce_registry_checks(self):
+        registry = {"revision": "abc", "members": [{"id": "a", "name": "AI Architect", "role": "Architecture"}]}
+        self.assertTrue(all(ok for _, ok in acceptance.workforce_checks(lambda route: registry)))
+        registry["members"][0]["secret"] = "unexpected"
+        self.assertFalse(dict(acceptance.workforce_checks(lambda route: registry))["Workforce: registry contains only identity definitions"])
+
     def test_usage_scope_and_reconciliation(self):
         report = {"days": 7, "rows": [{"inputTokens": 10, "cacheReadTokens": 20,
                   "cacheWriteTokens": 0, "outputTokens": 5, "events": 1, "pricedEvents": 0, "costNanos": 0}],

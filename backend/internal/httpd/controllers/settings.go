@@ -57,6 +57,8 @@ type OrchestratorModeMarker interface {
 // Register mounts the settings routes.
 func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tables share one shape by design; each line is a distinct route
 	r.Get("/settings", c.get)
+	r.Get("/settings/workforce", c.workforce)
+	r.Put("/settings/workforce", c.workforce)
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
 	r.Patch("/settings/skill-sharing", c.setSkillSharing)

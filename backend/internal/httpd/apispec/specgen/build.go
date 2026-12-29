@@ -2310,6 +2310,17 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/settings/workforce", id: "getWorkforce", tag: "settings",
+			summary: "Read the reusable local workforce",
+			resps:   []respUnit{{http.StatusOK, controllers.Workforce{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/settings/workforce", id: "putWorkforce", tag: "settings",
+			summary: "Save the reusable local workforce with revision check",
+			reqBody: controllers.Workforce{},
+			resps:   []respUnit{{http.StatusOK, controllers.Workforce{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}},
+		},
+		{
 			method: http.MethodPut, path: "/api/v1/settings/standalone-default", id: "updateStandaloneDefault", tag: "settings",
 			summary: "Choose the default agent and model for sessions without a project",
 			reqBody: controllers.UpdateStandaloneDefaultRequest{},

@@ -16,6 +16,7 @@ import { ComputeSettingsSection } from "./ComputeSettingsSection";
 import { ComputerUseSection } from "./ComputerUseSection";
 import { ConnectMobileContent } from "./ConnectMobileContent";
 import { ConnectorsSection } from "./ConnectorsSection";
+import { GlobalWorkforce } from "../GlobalWorkforce";
 import { GeneralSettingsSection } from "./GeneralSettingsSection";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
 import { KeyboardShortcutsContent } from "./KeyboardShortcutsContent";
@@ -119,6 +120,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		label: (t) => t("settings.general"),
 		render: (_t, titleHidden) => <GeneralSettingsSection titleHidden={titleHidden} />,
 	},
+	{ id: "workforce", icon: Users, label: t => t("team.workforce"), pageOnly: true, render: () => <GlobalWorkforce /> },
 	{
 		id: "harness",
 		icon: Bot,

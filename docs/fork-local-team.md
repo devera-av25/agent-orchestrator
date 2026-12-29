@@ -192,3 +192,74 @@ click Resume recipient if stopped; wait for Ready. This does not send a prompt.
 5. Quit/relaunch and repeat after resuming existing recipients; verify saved
    model settings (if applied) and history remain. No repeat of tagged turns,
    memory seeding, or new projects is required.
+
+## Milestones 5.3–5.4: global workforce and automatic routing
+
+Open Settings → AI workforce from the global settings menu or the Group chat
+toolbar. The default registry includes 19 reusable specialist identities.
+Add, edit or archive global roles here. The daemon keeps the roster in
+`~/.ao/dev/fork-local/data/workforce.json` (or the active local data directory).
+The file contains identity definitions only. Project bindings and conversations
+remain in the existing per-project storage; global edits do not overwrite
+existing project bindings. No migration, new worktree or model turn is required
+to open the roster.
+
+In a project's Group chat, leave the recipient on **Auto-select agent** and
+describe one specific task. The local classifier recommends a matching
+specialist, preferring an existing bound conversation. If the request has
+multiple conflicting specialties, choose a recipient manually. Only pressing
+Send can create a dormant specialist's project binding and native conversation.
+A new conversation is opened with an empty initial prompt and the group/DM
+message is then delivered with its original tagged receipt. If stopped, an
+existing automatic recipient is resumed before delivery. A busy or unsafe
+controller blocks delivery.
+
+Automatic routing uses the current native model catalog and selects supported
+reasoning effort; it keeps the current model unless its provider default is
+needed. Existing manual model/effort controls remain available under Model
+routing; choosing a specific recipient pins that conversation and keeps its
+native settings. New specialists use a verified Codex subscription account
+(default automatically, or manually choose a different signed-in subscription
+account). The native team API is currently Codex-only: other providers need
+separate team binding, account and MCP compatibility validation before enabling
+them. No silent provider substitution or paid API fallback.
+
+### Consolidated local acceptance
+
+After pulling the fork and relaunching using `./scripts/run-fork-local.sh`, use
+the existing AutoShorts project; do not reset the profile or rerun old tagged
+tests. Resume the original Architect, Developer and QA conversations if stopped
+(the catalog check requires ready native controllers).
+
+```sh
+python3 scripts/fork-local-acceptance.py autoshorts --usage --routing --workforce
+```
+
+Expected: 26/26 with the previously seeded notes, three completed tagged
+messages, and all three native catalogs available. It does not consume an AI
+turn or change native settings.
+
+Additional UI acceptance (two explicitly authorized model turns at most):
+
+1. Open AI workforce and confirm all specialists, then add an optional distinct
+   test role. Quit and relaunch; confirm it persists. Archive the test role
+   when finished; do not delete the data directory.
+2. In AutoShorts Group chat choose Auto-select agent. Type
+   `AUTO-ROUTE-001: Run regression tests. Describe one test only; do not modify files or launch agents.`
+   Verify AI QA Engineer is recommended. Check Codex subscription login before
+   Send; confirm exactly one tagged user turn and one completion in the existing
+   QA chat. Verify the actual model/effort is shown when recorded.
+3. Type `Review security and database design` without sending. The app should
+   request a manual recipient. Choose the Architect, open Model routing, and
+   select an advertised model/effort manually. Apply without sending and check
+   the native settings; restore the prior settings if desired.
+4. Select the dormant Database Engineer (or type a database-only task with Auto).
+   Verify the new-conversation notice and authorized account choice. Send
+   `WORKFORCE-001: Identify one database indexing improvement. Read-only; do not modify files or launch agents.`
+   Verify precisely one new project-bound conversation, one tagged request, and
+   the response in Group chat. Open its native chat and confirm the identity.
+5. If you have a second repository project, open its Group chat: the same global
+   role must be selectable without exposing AutoShorts history or memory.
+   No send is needed to check the dropdown.
+6. Restart again, verify role and group replies persist, and rerun the
+   no-turn acceptance command. Do not repeat the old marker messages.

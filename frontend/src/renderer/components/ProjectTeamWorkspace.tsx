@@ -22,6 +22,7 @@ export function ProjectTeamWorkspace({ projectId }: { projectId: string }) {
 	return <div className="flex h-full min-h-0 flex-col">
 		<PageTopbar lead={<PageTopbarTitle as="h1" icon={<MessagesSquare className="size-icon-sm" aria-hidden="true" />}>{project.data?.name ? project.data.name + " · " : ""}{t("team.chatTitle")}</PageTopbarTitle>} actions={<>
 			<Button variant="quiet" size="sm" onClick={() => void navigate({ to: "/projects/$projectId", params: { projectId }, search: {} })}>{t("shell.board")}</Button>
+			<Button variant="quiet" size="sm" onClick={() => useUiStore.getState().openGlobalSettings("workforce")}>{t("team.workforce")}</Button>
 			<Button variant="quiet" size="sm" onClick={() => useUiStore.getState().openProjectSettings(projectId, { section: "team" })}>{t("shell.projectSettings")}</Button>
 		</>} />
 		{project.isError ? <div className="p-4"><p role="alert">{apiErrorMessage(project.error, t("team.chatLoadFailed"))}</p><Button variant="secondary" onClick={() => void project.refetch()}>{t("team.chatRefresh")}</Button></div>

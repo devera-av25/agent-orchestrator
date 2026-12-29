@@ -147,7 +147,17 @@ def routing_checks(ids, histories, request=call):
             yield f"{role}: live native model and effort choices", False
 
 
-def verify(project, seed=False, request=call, usage=False, routing=False):
+def workforce_checks(request):
+    registry = request("/settings/workforce")
+    members = registry["members"]
+    ids = [item["id"] for item in members]
+    names = [item["name"].strip().lower() for item in members if not item.get("archived")]
+    yield "Workforce: reusable global identity registry", bool(registry["revision"] and members and len(ids) == len(set(ids)) and len(names) == len(set(names)))
+    yield "Workforce: registry contains only identity definitions", all(set(member) <= {"id", "name", "role", "instructions", "archived", "model", "effort"} for member in members)
+    yield "Workforce: stable read without mutation", registry == request("/settings/workforce")
+
+
+def verify(project, seed=False, request=call, usage=False, routing=False, workforce=False):
     run = request("/projects/" + quote(project, safe="") + "/team-workflow")
     if run["state"] != "completed" or len(run["turnIds"]) != 3:
         raise RuntimeError("Existing completed three-turn workflow required; do not rerun it just for this test")
@@ -184,6 +194,8 @@ def verify(project, seed=False, request=call, usage=False, routing=False):
         checks += list(usage_checks(project, request))
     if routing:
         checks += list(routing_checks(ids, histories, request))
+    if workforce:
+        checks += list(workforce_checks(request))
     for name, passed in checks:
         print(f"{'PASS' if passed else 'FAIL'}: {name}")
     total = sum(bool(passed) for _, passed in checks)
@@ -198,9 +210,10 @@ def main():
                         help="Append harmless test markers to the Architect's three local notes")
     parser.add_argument("--usage", action="store_true", help="Also verify the upstream local project usage report (no model turns)")
     parser.add_argument("--routing", action="store_true", help="Also read live model catalogs for the three ready recipients (no model turns or setting changes)")
+    parser.add_argument("--workforce", action="store_true", help="Also verify the global workforce registry without mutation")
     args = parser.parse_args()
     try:
-        return 0 if verify(args.project, args.seed_memory, usage=args.usage, routing=args.routing) else 1
+        return 0 if verify(args.project, args.seed_memory, usage=args.usage, routing=args.routing, workforce=args.workforce) else 1
     except (OSError, KeyError, ValueError, RuntimeError, TypeError) as error:
         print("Acceptance stopped:", error, file=sys.stderr)
         return 2

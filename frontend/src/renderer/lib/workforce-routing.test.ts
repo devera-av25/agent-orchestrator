@@ -1,0 +1,34 @@
+import {describe,it,expect} from "vitest";
+import {recommendRecipient,subscriptionAccount,nativeSubscription,subscriptionBindingAllowed} from "./workforce-routing";
+import type {components} from "../../api/schema";
+const candidates = ["Architect","Developer","QA Engineer","Database Engineer","Frontend Developer","Security Engineer"].map((role,i)=>({member:{id:String(i),name:"AI "+role,role},sessionId:i<3?String(i):undefined}));
+describe("local workforce routing",()=>{
+	it("selects specialist or existing project agent without a model",()=>{
+		expect(recommendRecipient("Fix the database index",candidates)?.member.role).toBe("Database Engineer");
+		expect(recommendRecipient("Review architecture",candidates)?.sessionId).toBe("0");
+		expect(recommendRecipient("Run regression tests",candidates)?.sessionId).toBe("2");
+		expect(recommendRecipient("Implement a feature",candidates)?.sessionId).toBe("1");
+	});
+	it("honors an explicit mention and follows up in the same existing chat",()=>{
+		expect(recommendRecipient("@AI Developer check the database",candidates)?.sessionId).toBe("1");
+		expect(recommendRecipient("Proceed with that",candidates,"2")?.sessionId).toBe("2");
+	});
+	it("does not broadcast ambiguous or unknown mentions",()=>{
+		expect(recommendRecipient("Review security and database",candidates)).toBeUndefined();
+		expect(recommendRecipient("@AI Developer @AI Architect",candidates)).toBeUndefined();
+		expect(recommendRecipient("@Unknown fix the bug",candidates)).toBeUndefined();
+	});
+	it("excludes API keys, metered, and unverified accounts",()=>{
+		const account={provider:"codex",kind:"subscription",loggedIn:true,signedIn:true} as components["schemas"]["AgentAccountResponse"];
+		expect(subscriptionAccount(account)).toBe(true);
+		expect(subscriptionAccount({...account,kind:"api_key"})).toBe(false);
+		expect(subscriptionAccount({...account,provider:"claude"})).toBe(false);
+		expect(subscriptionAccount({...account,problemKind:"rate_limited"})).toBe(false);
+		const snapshot={account:{authenticationState:"authenticated",authMode:"chatgpt"}} as components["schemas"]["ConversationSnapshotResponse"];
+		expect(nativeSubscription(snapshot)).toBe(true);
+		expect(nativeSubscription({...snapshot,account:{authenticationState:"authenticated",authMode:"apikey"}})).toBe(false);
+		expect(subscriptionBindingAllowed({...snapshot,account:{authenticationState:"unknown"}}, "sub", [{...account,id:"sub"}])).toBe(true);
+		expect(subscriptionBindingAllowed({...snapshot,account:{authenticationState:"required"}}, "sub", [{...account,id:"sub"}])).toBe(false);
+		expect(subscriptionBindingAllowed({...snapshot,account:{authMode:"apikey"}}, "sub", [{...account,id:"sub"}])).toBe(false);
+	});
+});

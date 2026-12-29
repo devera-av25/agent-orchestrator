@@ -22,10 +22,10 @@ describe("team chat projection", () => {
 	});
 });
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), navigate: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), navigate: vi.fn() }));
 vi.mock("../lib/api-client", async (original) => ({
 	...await original<typeof import("../lib/api-client")>(),
-	apiClient: { GET: mocks.get, POST: mocks.post, PATCH: mocks.patch },
+	apiClient: { GET: mocks.get, POST: mocks.post, PATCH: mocks.patch, PUT: mocks.put },
 }));
 vi.mock("@tanstack/react-router", async (original) => ({
 	...await original<typeof import("@tanstack/react-router")>(),
@@ -72,6 +72,7 @@ beforeEach(() => {
 	mocks.post.mockReset().mockResolvedValue({ data: { id: "turn" } });
 	mocks.navigate.mockReset();
 	mocks.patch.mockReset();
+	mocks.put.mockReset();
 });
 
 describe("team chat recipient and delivery", () => {
@@ -229,4 +230,59 @@ it("refuses routing when native settings change after the recommendation", async
 	expect(mocks.post).not.toHaveBeenCalled();
 	expect(screen.getByLabelText("Message")).toHaveValue("Identify the model");
 	view.unmount(); client.clear();
+});
+
+it("routes an unaddressed group task to the existing QA conversation, applies advertised effort and sends once", async () => {
+	let settings = {approvalMode:"accept-edits" as const, model:"native", reasoningEffort:"low"};
+	const account={authenticationState:"authenticated" as const,authMode:"chatgpt",planLabel:"team"};
+	mocks.get.mockImplementation(async (route,options)=>{
+		if(route==="/api/v1/settings/workforce")return {data:{revision:"v1",members:[]}};
+		if(route.endsWith("/conversation/models"))return {data:{selected:settings,models:[{id:"native",efforts:["low","high"]}]}};
+		if(options?.params?.path?.sessionId==="q")return {data:snapshot("q",{settings,account})};
+		return reply(route,options);
+	});
+	mocks.patch.mockImplementation(async (_route,options)=>{settings={...settings,reasoningEffort:options.body.reasoningEffort};return {data:settings};});
+	const {client,view}=setup(true);
+	await screen.findByText("Architect recommendation");
+	fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Run regression tests"}});
+	const send=screen.getByRole("button",{name:"Send group message to AI QA Engineer"});
+	await waitFor(()=>expect(send).toBeEnabled());
+	fireEvent.click(send);
+	await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(1));
+	expect(mocks.patch).toHaveBeenCalledTimes(1);
+	expect(mocks.post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/messages",{params:{path:{sessionId:"q"}},body:{text:"Run regression tests",clientMessageId:expect.stringMatching(/^ao-team-group-/)}});
+	await waitFor(()=>expect(screen.getByLabelText("Message")).toHaveValue(""));
+	view.unmount();client.clear();
+});
+
+it("binds a dormant global identity only on Send, starts one empty native chat and delivers one tagged message", async () => {
+	const global = {id:"a0000000-0000-4000-8000-000000000006",name:"AI Database Engineer",role:"Database Engineer"};
+	const settings={approvalMode:"accept-edits" as const,model:"native",reasoningEffort:"high"};
+	const account={authenticationState:"unknown" as const,authMode:"chatgpt"};
+	mocks.get.mockImplementation(async (route,options)=>{
+		if(route==="/api/v1/settings/workforce")return {data:{revision:"v1",members:[global]}};
+		if(route==="/api/v1/agents/accounts")return {data:{accounts:[{id:"paid",provider:"codex",kind:"api_key",default:true,signedIn:true,loggedIn:true},{id:"sub",provider:"codex",kind:"subscription",default:false,signedIn:true,loggedIn:true}]}};
+		if(route==="/api/v1/agents/accounts/sessions/{sessionId}")return {data:{codex:"sub"}};
+		if(route==="/api/v1/projects/{id}")return {data:{status:"ok",project}};
+		if(route.endsWith("/conversation/models"))return {data:{selected:settings,models:[{id:"native",efforts:["low","high"]}]}};
+		if(options?.params?.path?.sessionId==="new")return {data:snapshot("new",{settings,account})};
+		return reply(route,options);
+	});
+	mocks.put.mockResolvedValue({data:{project:{...project,config:{teamMembers:[...members,global]}}}});
+	mocks.post.mockImplementation(async route=>route.endsWith("/delegate")?{data:{workerId:"new"}}:{data:{id:"turn"}});
+	const {client,view}=setup(true);
+	await screen.findByText("Architect recommendation");
+	fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Fix the database index"}});
+	const send=await screen.findByRole("button",{name:"Send group message to AI Database Engineer"});
+	await waitFor(()=>expect(send).toBeEnabled());
+	expect(mocks.put).not.toHaveBeenCalled();
+	expect(mocks.post).not.toHaveBeenCalled();
+	fireEvent.click(send);
+	await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(2));
+	expect(mocks.put).toHaveBeenCalledTimes(1);
+	expect(mocks.post.mock.calls[0][0]).toBe("/api/v1/orchestrators/delegate");
+	expect(mocks.post.mock.calls[0][1].body).toMatchObject({projectId:"p",teamMemberId:global.id,brief:"",accountId:"sub",agent:"codex"});
+	expect(mocks.post.mock.calls[1][1]).toMatchObject({params:{path:{sessionId:"new"}},body:{text:"Fix the database index",clientMessageId:mocks.post.mock.calls[0][1].body.clientRequestId}});
+	await waitFor(()=>expect(screen.getByLabelText("Message")).toHaveValue(""));
+	view.unmount();client.clear();
 });

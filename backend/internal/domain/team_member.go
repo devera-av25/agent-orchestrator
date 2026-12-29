@@ -63,3 +63,6 @@ func validateTeamMembers(members []TeamMember) error {
 	}
 	return nil
 }
+
+// ValidateWorkforce uses the same identity constraints as project bindings.
+func ValidateWorkforce(members []TeamMember) error { return validateTeamMembers(members) }

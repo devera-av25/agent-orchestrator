@@ -24107,6 +24107,73 @@ paths:
       summary: Choose whether idle open sessions move to newly installed harness releases
       tags:
       - settings
+  /api/v1/settings/workforce:
+    get:
+      operationId: getWorkforce
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersWorkforce'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Read the reusable local workforce
+      tags:
+      - settings
+    put:
+      operationId: putWorkforce
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersWorkforce'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersWorkforce'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Save the reusable local workforce with revision check
+      tags:
+      - settings
   /api/v1/share-links:
     get:
       operationId: listShareLinkRecords
@@ -31923,6 +31990,18 @@ components:
       required:
       - days
       - hours
+      type: object
+    ControllersWorkforce:
+      properties:
+        members:
+          items:
+            $ref: '#/components/schemas/DomainTeamMember'
+          type: array
+        revision:
+          type: string
+      required:
+      - revision
+      - members
       type: object
     ConversationAccountPayload:
       properties:

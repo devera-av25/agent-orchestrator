@@ -263,3 +263,65 @@ Additional UI acceptance (two explicitly authorized model turns at most):
    No send is needed to check the dropdown.
 6. Restart again, verify role and group replies persist, and rerun the
    no-turn acceptance command. Do not repeat the old marker messages.
+
+## Milestone 5.6: provider discovery and bounded mixed collaboration
+
+An installed or authorized runtime is not necessarily an eligible subscription
+account. Group chat → **Provider availability** shows native account status and
+installed unsupported harnesses, including DeepSeek when detected. Existing
+chats keep their native provider; select an identity's **New provider
+conversation**, choose a verified signed-in subscription, then send. Codex,
+Claude Code and Antigravity (AGY) are supported for this path. API-key/metered,
+unverified and known exhausted accounts are excluded; no automatic paid
+fallback. A model catalog belongs to its native conversation. DeepSeek and
+other runtimes without validated subscription binding are informational only.
+Native authentication status is advisory; real launch and model availability
+must be checked locally.
+
+Group chat's **Plan team collaboration** prepares a three-participant workflow
+from the draft with recommended existing Architect, Developer and QA identities;
+review the plan before pressing Start. Parallel runs remain bounded to two
+read-only Codex participants followed by Codex synthesis. A mixed sequential
+implementation requires an explicit Developer edit authorization and a
+verified Claude Code or AGY native chat; Architect and QA remain on Codex for
+enforced read-only turns. Existing native conversations are reused, each handoff
+is bounded, and provider switches during execution stop the workflow. No
+unbounded delegation, silent account switch, automatic merge or push. The
+activity panel displays controller/queue state; queued team messages can be
+cancelled or moved earlier past an adjacent queued message in the same channel.
+Busy turns are not interrupted. This is not a persistent queue pause or a
+hard token-budget enforcement feature.
+
+### Consolidated local acceptance
+
+After pulling and running the local launcher, first resume the existing three
+Codex chats as needed. Run against the existing AutoShorts evidence **before**
+starting any new workflow since the API stores the latest run:
+
+```sh
+python3 scripts/fork-local-acceptance.py autoshorts --usage --routing --workforce --collaboration --provider-inventory
+```
+
+Expected 34/34, assuming the existing 32 checks continue to pass. Confirm
+Provider availability lists installed DeepSeek if the daemon detects it; verify
+that it cannot be selected as a subscription-only team provider. No model turns
+are consumed by the command. Check that Plan team collaboration prepares a
+preview without sending and the existing Group chat/DM history survives restart.
+
+For optional live mixed execution, use a disposable repository project (without
+sensitive data) so the AutoShorts acceptance evidence is retained. Bind three
+distinct existing native conversations: Codex Architect, signed-in AGY or Claude
+Developer, Codex QA. Verify native login and available quota; do not use a paid
+API credential. Resume all three. Turn parallel off, enable Developer edits,
+select the non-Codex Developer, and submit a limited fixture goal such as
+"Create a harmless milestone-56-fixture.md in the Developer worktree, commit
+locally; QA inspect commit, never push or merge." Confirm three completed
+turns, then run:
+
+```sh
+python3 scripts/fork-local-acceptance.py <disposable-project-id> --mixed-workflow
+```
+
+Expected 4/4. This verifies receipts and dependency ordering, not a live bill
+or proof of provider sandboxing. If no eligible non-Codex subscription exists,
+leave this live check unverified. Restart and repeat the no-turn checks.

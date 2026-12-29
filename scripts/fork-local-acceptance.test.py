@@ -87,6 +87,34 @@ class AcceptanceTest(unittest.TestCase):
         histories["developer"]["turns"][2]["requestedAt"] = stamp(16)
         self.assertFalse(dict(acceptance.collaboration_checks(run,histories))["Queue: second requested before first completed and ran after it"])
 
+    def test_mixed_workflow_receipts_and_provider_boundary(self):
+        import hashlib
+        import uuid
+        run = {"id": "test", "state": "completed", "implement": True,
+               "architect": "a", "developer": "d", "reviewer": "q", "turnIds": ["ta", "td", "tq"]}
+        sessions = [{"id": sid, "mode": "chat", "teamMemberId": sid, "harness": harness}
+                    for sid, harness in [("a", "codex"), ("d", "agy"), ("q", "codex")]]
+        snapshots = {}
+        for i, sid in enumerate("adq"):
+            tag = ("ao-team-group-workflow-" if i == 1 else "ao-team-group-readonly-") + str(uuid.UUID(bytes=hashlib.sha256(f"test:{i}".encode()).digest()[:16], version=4))
+            snapshots[sid] = {"messages": [{"role": "user", "clientMessageId": tag, "turnId": "t" + sid},
+                                        {"role": "assistant", "text": "result", "turnId": "t" + sid}],
+                              "turns": [{"id": "t" + sid, "state": "completed",
+                                         "startedAt": f"2026-12-29T00:00:0{i*2}Z",
+                                         "completedAt": f"2026-12-29T00:00:0{i*2+1}Z"}]}
+        def request(route):
+            if route.endswith("/team-workflow"):
+                return run
+            if route.startswith("/sessions?"):
+                return {"sessions": sessions}
+            return snapshots[route.split("/")[2]]
+        self.assertTrue(all(ok for _, ok in acceptance.mixed_workflow_checks("p", request)))
+        sessions[0]["harness"] = "agy"
+        self.assertFalse(all(ok for _, ok in acceptance.mixed_workflow_checks("p", request)))
+        snapshots["d"]["messages"].append(snapshots["d"]["messages"][0])
+        self.assertFalse(dict(acceptance.mixed_workflow_checks("p", request))["Mixed workflow: tagged native turns and ordered handoffs"])
+
+
     def test_workforce_registry_checks(self):
         registry = {"revision": "abc", "members": [{"id": "a", "name": "AI Architect", "role": "Architecture"}]}
         self.assertTrue(all(ok for _, ok in acceptance.workforce_checks(lambda route: registry)))

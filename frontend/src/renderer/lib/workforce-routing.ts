@@ -1,6 +1,6 @@
 import type { components } from "../../api/schema";
 export type WorkforceMember = NonNullable<NonNullable<components["schemas"]["Project"]["config"]>["teamMembers"]>[number];
-type Candidate = { member: WorkforceMember; sessionId?: string };
+export type Candidate = { member: WorkforceMember; sessionId?: string };
 
 // Local classification never forwards prompts to a provider. More specific
 // roles win over broad engineering roles; ties require an explicit choice.
@@ -49,8 +49,14 @@ export function recommendRecipient(draft: string, candidates: Candidate[], previ
 	return matching.find(c => c.sessionId) ?? (matching.length === 1 ? matching[0] : undefined);
 }
 
+export type TeamProvider = "codex" | "claude" | "agy";
+export function teamProviderForHarness(harness: string): TeamProvider | undefined {
+	return harness === "codex" ? "codex" : harness === "claude-code" ? "claude" : harness === "agy" ? "agy" : undefined;
+}
+export function teamHarnessForProvider(provider: TeamProvider): "codex" | "claude-code" | "agy" { return provider === "claude" ? "claude-code" : provider; }
+
 export function subscriptionAccount(account: components["schemas"]["AgentAccountResponse"]): boolean {
-	return (account.provider === "codex" || account.provider === "claude") && account.kind === "subscription" && account.loggedIn && account.signedIn && !account.problem && !account.problemKind;
+	return (account.provider === "codex" || account.provider === "claude" || account.provider === "agy") && account.kind === "subscription" && account.loggedIn && account.signedIn && !account.problem && !account.problemKind && !account.limits?.extraUsage?.enabled && !account.limits?.windows?.some(w => w.usedPercent >= 100 && (!w.resetsAt || Date.parse(w.resetsAt) > Date.now()));
 }
 
 export function nativeSubscription(snapshot: components["schemas"]["ConversationSnapshotResponse"]): boolean {
@@ -62,8 +68,19 @@ export function nativeSubscription(snapshot: components["schemas"]["Conversation
 /** A blank native conversation cannot have a completed authentication turn.
  * Accept the daemon's exact signed-in subscription binding in that case,
  * but never override explicit provider reauthentication or API-key evidence. */
-export function subscriptionBindingAllowed(snapshot: components["schemas"]["ConversationSnapshotResponse"], bound: string | undefined, accounts: components["schemas"]["AgentAccountResponse"][], provider: "codex" | "claude" = "codex"): boolean {
+export function subscriptionBindingAllowed(snapshot: components["schemas"]["ConversationSnapshotResponse"], bound: string | undefined, accounts: components["schemas"]["AgentAccountResponse"][], provider: TeamProvider = "codex"): boolean {
 	const state = snapshot.account;
 	if (state?.authenticationState === "required" || state?.reauthRequiredAt || (state?.authMode && (provider === "codex" ? !["chatgpt", "chatgptAuthTokens"].includes(state.authMode) : /api.?key|metered/i.test(state.authMode)))) return false;
 	return Boolean(bound && accounts.some(a=>a.id===bound && a.provider===provider && subscriptionAccount(a)));
+}
+
+export function recommendWorkflowParticipants(candidates: Candidate[]) {
+ const used = new Set<string>();
+ const pick = (pattern: RegExp) => {
+  const matches = candidates.filter(c => c.sessionId && !used.has(c.member.id) && pattern.test(c.member.name + " " + c.member.role));
+  if (matches.length !== 1) return "";
+  used.add(matches[0].member.id);
+  return matches[0].sessionId ?? "";
+ };
+ return {architect: pick(/architect/i), developer: pick(/developer|software engineer/i), reviewer: pick(/qa|quality assurance|reviewer/i)};
 }

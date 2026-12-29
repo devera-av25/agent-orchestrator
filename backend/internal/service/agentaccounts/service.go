@@ -1750,6 +1750,19 @@ func (s *Service) ValidateTeamSubscription(ctx context.Context, harness domain.A
 	if accountKind(account) != domain.AgentAccountKindSubscription {
 		return ports.ErrAgentAccountSignedOut
 	}
+	s.mu.Lock()
+	reading := s.readings[account.ID]
+	s.mu.Unlock()
+	if reading != nil && reading.limits != nil {
+		if reading.limits.ExtraUsage != nil && reading.limits.ExtraUsage.Enabled {
+			return ports.ErrAgentAccountSignedOut
+		}
+		for _, window := range reading.limits.Windows {
+			if window.UsedPercent >= 100 && (window.ResetsAt == nil || window.ResetsAt.After(s.now())) {
+				return ports.ErrAgentAccountSignedOut
+			}
+		}
+	}
 	return nil
 }
 

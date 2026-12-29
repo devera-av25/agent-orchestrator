@@ -1525,12 +1525,12 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, errors.New("invalid team identity launch")
 		}
 		cfg.AgentConfig = ports.AgentConfig{Model: member.Model, Effort: member.Effort, Permissions: domain.PermissionModeAcceptEdits}
-		if cfg.Harness == domain.HarnessClaudeCode {
+		if cfg.Harness != domain.HarnessCodex {
 			validator, ok := m.agentAccounts.(interface {
 				ValidateTeamSubscription(context.Context, domain.AgentHarness, string) error
 			})
 			if !ok || cfg.Prompt != "" || validator.ValidateTeamSubscription(ctx, cfg.Harness, cfg.AgentAccountID) != nil {
-				return domain.SessionRecord{}, 0, 0, errors.New("Claude team launch requires an explicitly verified subscription and no opening prompt")
+				return domain.SessionRecord{}, 0, 0, errors.New("Team launch requires an explicitly verified subscription and no opening prompt")
 			}
 			// Never transfer a Codex model ID onto another provider.
 			cfg.AgentConfig = ports.AgentConfig{DefaultModel: true, Permissions: domain.PermissionModeAcceptEdits}
@@ -9201,7 +9201,7 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 	}
 	// A Claude team chat must never inherit a paid gateway or API environment,
 	// including when resumed or moved. Validate the exact pinned subscription.
-	if harness == domain.HarnessClaudeCode && id != "" && m.store != nil {
+	if domain.TeamChatHarness(harness) && harness != domain.HarnessCodex && id != "" && m.store != nil {
 		ctx := context.Background()
 		rec, found, err := m.store.GetSession(ctx, id)
 		if err != nil {
@@ -9217,10 +9217,10 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 					ValidateTeamSessionSubscription(context.Context, domain.SessionID, domain.AgentHarness, string) error
 				})
 				if !ok || accountErr != nil || validator.ValidateTeamSessionSubscription(ctx, id, harness, accountID) != nil {
-					return nil, errors.New("Claude team session requires its exact signed-in subscription")
+					return nil, errors.New("Team session requires its exact signed-in subscription")
 				}
-				if !claudeTeamEnvSafe(env, os.Getenv) {
-					return nil, errors.New("Claude team session refuses custom endpoint or paid credential environment")
+				if !teamProviderEnvSafe(harness, env, os.Getenv) {
+					return nil, errors.New("Team session refuses custom endpoint or paid credential environment")
 				}
 			}
 		}
@@ -10598,6 +10598,31 @@ func (m *Manager) logRelaunchFailure(operation string, id domain.SessionID, err 
 // claudeTeamEnvSafe rejects credentials or alternate billing backends without logging values.
 func claudeTeamEnvSafe(env map[string]string, inherited func(string) string) bool {
 	for _, key := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"} {
+		value, present := env[key]
+		for name, candidate := range env {
+			if strings.EqualFold(name, key) && candidate != "" {
+				value, present = candidate, true
+				break
+			}
+		}
+		if !present {
+			value = inherited(key)
+		}
+		if strings.TrimSpace(value) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func teamProviderEnvSafe(harness domain.AgentHarness, env map[string]string, inherited func(string) string) bool {
+	if harness == domain.HarnessClaudeCode {
+		return claudeTeamEnvSafe(env, inherited)
+	}
+	if harness != domain.HarnessAgy {
+		return false
+	}
+	for _, key := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_VERTEX_BASE_URL", "GOOGLE_GEMINI_BASE_URL", "GEMINI_BASE_URL", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION"} {
 		value, present := env[key]
 		for name, candidate := range env {
 			if strings.EqualFold(name, key) && candidate != "" {

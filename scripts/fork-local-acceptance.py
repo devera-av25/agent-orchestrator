@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Verify existing local team communication and scoped memory without model turns."""
 import argparse
+import hashlib
+import uuid
 import json
 import sys
 from urllib.error import HTTPError
@@ -184,7 +186,64 @@ def collaboration_checks(run, histories):
         yield "Queue: second requested before first completed and ran after it", False
 
 
-def verify(project, seed=False, request=call, usage=False, routing=False, workforce=False, collaboration=False):
+def mixed_workflow_checks(project, request=call):
+    run = request("/projects/" + quote(project, safe="") + "/team-workflow")
+    sessions = request("/sessions?" + urlencode({"project": project, "kind": "worker"}))["sessions"]
+    by_id = {s["id"]: s for s in sessions}
+    bound = [by_id.get(run.get(role), {}) for role in ROLES]
+    yield "Mixed workflow: explicit sequential implementation and three distinct bound native identities", (
+        run.get("implement") is True and not run.get("parallel") and
+        all(s.get("mode") == "chat" and not s.get("isTerminated") and s.get("teamMemberId") for s in bound) and
+        len({s.get("teamMemberId") for s in bound}) == 3)
+    yield "Mixed workflow: Codex read-only stages and a distinct native Developer provider", (
+        [s.get("harness") for s in bound][0::2] == ["codex", "codex"] and
+        bound[1].get("harness") in ("claude-code", "agy"))
+    ids = run.get("turnIds", [])
+    completed = run.get("state") == "completed" and len(ids) == 3 and len(set(ids)) == 3
+    yield "Mixed workflow: exactly three distinct completed receipts", completed
+    if not completed or not all(s.get("id") for s in bound):
+        yield "Mixed workflow: tagged native turns and ordered handoffs", False
+        return
+    turns = []
+    for i, session in enumerate(bound):
+        snapshot = request(session_route(session["id"], "/conversation?limit=100&outputLimit=64"))
+        digest = hashlib.sha256(f"{run['id']}:{i}".encode()).digest()[:16]
+        tag = ("ao-team-group-workflow-" if i == 1 else "ao-team-group-readonly-") + str(uuid.UUID(bytes=digest, version=4))
+        matches = [m for m in snapshot["messages"] if m.get("role") == "user" and m.get("clientMessageId") == tag]
+        turn = next((t for t in snapshot["turns"] if t["id"] == ids[i]), None)
+        turns.append(turn if len(matches) == 1 and matches[0].get("turnId") == ids[i] and
+                     turn and turn["state"] == "completed" and any(
+                     m.get("role") == "assistant" and m.get("turnId") == ids[i] and m.get("text")
+                     for m in snapshot["messages"]) else None)
+    from datetime import datetime
+    parse = lambda value: datetime.fromisoformat(value.replace("Z", "+00:00"))
+    yield "Mixed workflow: tagged native turns and ordered handoffs", (
+        all(t and t.get("startedAt") and t.get("completedAt") for t in turns) and
+        all(parse(turns[i]["completedAt"]) <= parse(turns[i + 1]["startedAt"]) for i in range(2)))
+
+
+def provider_inventory_checks(request=call):
+    inventory = request("/agents")
+    accounts = request("/agents/accounts?cached=true")["accounts"]
+    installed = {a["id"] for a in inventory["installed"]}
+    authorized = {a["id"] for a in inventory["authorized"]}
+    print("Installed harnesses:", ", ".join(sorted(installed)) or "none")
+    print("Authorized harnesses (advisory):", ", ".join(sorted(authorized)) or "none")
+    print("Linked account providers:", ", ".join(sorted({a["provider"] for a in accounts})) or "none")
+    yield "Provider inventory: authorized harnesses are installed", authorized.issubset(installed)
+    yield "Provider inventory: distinct linked account IDs", len({a["id"] for a in accounts}) == len(accounts)
+
+
+def print_checks(checks):
+    checks = list(checks)
+    for name, passed in checks:
+        print(f"{'PASS' if passed else 'FAIL'}: {name}")
+    total = sum(bool(passed) for _, passed in checks)
+    print(f"Result: {total}/{len(checks)} checks passed; no model turns.")
+    return total == len(checks)
+
+
+def verify(project, seed=False, request=call, usage=False, routing=False, workforce=False, collaboration=False, provider_inventory=False):
     run = request("/projects/" + quote(project, safe="") + "/team-workflow")
     if run["state"] != "completed" or len(run["turnIds"]) != 3:
         raise RuntimeError("Existing completed three-turn workflow required; do not rerun it just for this test")
@@ -225,11 +284,9 @@ def verify(project, seed=False, request=call, usage=False, routing=False, workfo
         checks += list(workforce_checks(request))
     if collaboration:
         checks += list(collaboration_checks(run, histories))
-    for name, passed in checks:
-        print(f"{'PASS' if passed else 'FAIL'}: {name}")
-    total = sum(bool(passed) for _, passed in checks)
-    print(f"Result: {total}/{len(checks)} checks passed; no model turns.")
-    return total == len(checks)
+    if provider_inventory:
+        checks += list(provider_inventory_checks(request))
+    return print_checks(checks)
 
 
 def main():
@@ -241,9 +298,13 @@ def main():
     parser.add_argument("--routing", action="store_true", help="Also read live model catalogs for the three ready recipients (no model turns or setting changes)")
     parser.add_argument("--workforce", action="store_true", help="Also verify the global workforce registry without mutation")
     parser.add_argument("--collaboration", action="store_true", help="Verify a completed parallel run and two queued marker turns (no model turns)")
+    parser.add_argument("--provider-inventory", action="store_true", help="Include read-only installed/authenticated provider inventory checks")
+    parser.add_argument("--mixed-workflow", action="store_true", help="Standalone check of a completed mixed-provider implementation workflow")
     args = parser.parse_args()
     try:
-        return 0 if verify(args.project, args.seed_memory, usage=args.usage, routing=args.routing, workforce=args.workforce, collaboration=args.collaboration) else 1
+        if args.mixed_workflow:
+            return 0 if print_checks(mixed_workflow_checks(args.project)) else 1
+        return 0 if verify(args.project, args.seed_memory, usage=args.usage, routing=args.routing, workforce=args.workforce, collaboration=args.collaboration, provider_inventory=args.provider_inventory) else 1
     except (OSError, KeyError, ValueError, RuntimeError, TypeError) as error:
         print("Acceptance stopped:", error, file=sys.stderr)
         return 2

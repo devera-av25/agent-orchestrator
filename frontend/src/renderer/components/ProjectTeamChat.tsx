@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useUiStore } from "../stores/ui-store";
 import { ChatLinkProvider, ChatMarkdown } from "./chat/ChatMarkdown";
 import { useWorkforce } from "./GlobalWorkforce";
-import { recommendRecipient, nativeSubscription, subscriptionAccount, subscriptionBindingAllowed } from "../lib/workforce-routing";
+import { recommendRecipient, nativeSubscription, subscriptionAccount, subscriptionBindingAllowed, teamProviderForHarness, teamHarnessForProvider, type TeamProvider } from "../lib/workforce-routing";
 import { safeTeamSettings, routeSettingsMatch, suggestTeamRoute } from "../lib/team-routing";
 import { useSettings } from "../hooks/useSettings";
 import { ProjectTeamRouting } from "./ProjectTeamRouting";
@@ -53,8 +53,9 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	const queryClient = useQueryClient();
 	const [routing, setRouting] = useState(false);
 	const [launchAccount, setLaunchAccount] = useState("");
- const [launchProvider, setLaunchProvider] = useState<""|"codex"|"claude">("");
-	const [panel, setPanel] = useState<"workflow" | "usage" | null>(null);
+ const [launchProvider, setLaunchProvider] = useState<""|TeamProvider>("");
+	const [workflowDraft, setWorkflowDraft] = useState("");
+ const [panel, setPanel] = useState<"workflow" | "usage" | null>(null);
 	const feedRef = useRef<HTMLDivElement>(null);
 	const stickToEnd = useRef(true);
 	const composer = useTeamChatComposers((state) => state.projects.get(project.id) ?? initialComposer);
@@ -78,7 +79,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 		},
 		refetchInterval: 5000,
 	});
-	const sessions = (list.data ?? []).filter((session) => session.teamMemberId && byID.has(session.teamMemberId) && (session.harness === "codex" || session.harness === "claude-code") && session.mode === "chat").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+	const sessions = (list.data ?? []).filter((session) => session.teamMemberId && byID.has(session.teamMemberId) && Boolean(teamProviderForHarness(session.harness)) && session.mode === "chat").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 	const recent = sessions.slice(0, 32);
 	const candidates = [...members.filter(m=>!m.archived).map(member=>({member,sessionId:recent.find(s=>s.teamMemberId===member.id&&!s.isTerminated)?.id})),
 		...(workforce.data?.members ?? []).filter(member=>!member.archived&&!members.some(m=>m.id===member.id || m.name.toLowerCase()===member.name.toLowerCase())).map(member=>({member,sessionId:undefined}))];
@@ -87,12 +88,13 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	const target = manualTarget || suggested?.sessionId || (suggested ? "member:"+suggested.member.id : "");
 	const dormant = target.startsWith("member:") ? candidates.find(c=>c.member.id===target.slice(7))?.member : undefined;
 	const launchAccounts = useQuery({
-		queryKey:["team-workforce-accounts"], enabled:Boolean(workspace&&dormant),retry:false,
-		queryFn:async()=>{const {data,error}=await apiClient.GET("/api/v1/agents/accounts",{params:{query:{cached:true}}});if(error||!data)throw new Error(t("team.subscriptionRequired"));return data.accounts.filter(subscriptionAccount);},
+		queryKey:["team-workforce-accounts"], enabled:Boolean(workspace),retry:false,
+		queryFn:async()=>{const {data,error}=await apiClient.GET("/api/v1/agents/accounts",{params:{query:{cached:true}}});if(error||!data)throw new Error(t("team.subscriptionRequired"));return data.accounts;},
 	});
-	const readyToLaunch = Boolean(workspace && dormant && !list.isError && !list.isLoading && (members.length<32 || members.some(m=>m.id===dormant.id)) && launchAccounts.data?.some(a=>(!launchProvider||a.provider===launchProvider)&&(!launchAccount||a.id===launchAccount)));
+	const readyToLaunch = Boolean(workspace && dormant && !list.isError && !list.isLoading && (members.length<32 || members.some(m=>m.id===dormant.id)) && launchAccounts.data?.some(a=>subscriptionAccount(a)&&(!launchProvider||a.provider===launchProvider)&&(!launchAccount||a.id===launchAccount)));
 
-	const visible = panel ? [] : group ? recent : recent.filter((session) => session.id === target);
+	const providerCatalog = useQuery({queryKey:["team-provider-catalog"], enabled:Boolean(workspace), retry:false, queryFn:async()=>{const {data,error}=await apiClient.GET("/api/v1/agents");if(error||!data)throw new Error(t("team.routeUnavailable"));return data;}});
+ const visible = panel ? [] : group ? recent : recent.filter((session) => session.id === target);
 	const historyQuery = (sessionID: string) => ({
 		queryKey: ["team-chat-page", project.id, sessionID],
 		queryFn: async () => {
@@ -139,7 +141,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 		queryFn: async()=>{const {data,error}=await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/models",{params:{path:{sessionId:target}}});if(error||!data)throw new Error(t("team.routeUnavailable"));return data;},
 	});
 	const preview = auto && snapshot && routePreview.data && routeSettingsMatch(routePreview.data.selected,snapshot.settings)
-		? suggestTeamRoute(draft,routePreview.data.models.filter(m=>m.id!=="default"&&!preferences.settings?.harnessDefaults?.[selected?.harness==="claude-code"?"claude-code":"codex"]?.disabledModels?.includes(m.id)),snapshot.settings) : undefined;
+		? suggestTeamRoute(draft,routePreview.data.models.filter(m=>m.id!=="default"&&!preferences.settings?.harnessDefaults?.[selected?.harness === "agy" ? "agy" : selected?.harness==="claude-code"?"claude-code":"codex"]?.disabledModels?.includes(m.id)),snapshot.settings) : undefined;
 
 	const blocker = pending ? t("team.chatSending")
 		: !target ? (auto && draft.trim() ? t("team.autoAmbiguous") : t("team.chatChooseRecipient"))
@@ -177,7 +179,40 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 			try { await refresh(); } finally { update({ pending: false }); }
 		}
 	};
-	const openChat = (sessionId: string) => void navigate({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: project.id, sessionId } });
+	const cancelQueued = async (sessionId: string, turnId: string) => {
+  if (pending) return;
+  update({pending:true,notice:""});
+  try {
+   const {error}=await apiClient.POST("/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/cancel",{params:{path:{sessionId,turnId}}});
+   if(error) throw new Error(apiErrorMessage(error,t("team.queueActionFailed")));
+   update({notice:t("team.queueCancelled")});
+  } catch(error) {update({notice:apiErrorMessage(error,t("team.queueActionFailed"))});}
+  finally {try {await queryClient.invalidateQueries({queryKey: ["team-chat-page",project.id]});await refresh();} finally {update({pending:false});}}
+ };
+ const queueOrder = (history: Snapshot) => history.turns.filter(turn=>turn.state==="queued").sort((a,b)=>a.requestedAt.localeCompare(b.requestedAt)).map(turn=>turn.id);
+ const canMoveEarlier = (history: Snapshot | undefined, turnId: string) => {
+  if (!history) return false;
+  const order=queueOrder(history);
+  const index=order.indexOf(turnId);
+  return index>0 && teamChatMessages(history,group).some(m=>m.role==="user"&&m.turnId===order[index-1]&&!m.clientMessageId?.startsWith(GROUP+"workflow-")&&!m.clientMessageId?.startsWith(GROUP+"readonly-"));
+ };
+ const moveEarlier = async (sessionId: string, turnId: string) => {
+  if(pending) return;
+  update({pending:true,notice:""});
+  try {
+   const path={sessionId};
+   const {data,error:readError}=await apiClient.GET("/api/v1/sessions/{sessionId}/conversation",{params:{path,query:{limit:100,outputLimit:64}}});
+   if(readError||!data||data.sessionId!==sessionId||!canMoveEarlier(data,turnId)) throw new Error(t("team.queueActionFailed"));
+   const order=queueOrder(data);
+   const index=order.indexOf(turnId);
+   [order[index-1],order[index]]=[order[index],order[index-1]];
+   const {error}=await apiClient.POST("/api/v1/sessions/{sessionId}/conversation/queue/reorder",{params:{path},body:{turnIds:order}});
+   if(error) throw new Error(apiErrorMessage(error,t("team.queueActionFailed")));
+   update({notice:t("team.queueReordered")});
+  } catch(error) {update({notice:apiErrorMessage(error,t("team.queueActionFailed"))});}
+  finally {try {await queryClient.invalidateQueries({queryKey:["team-chat-page",project.id]});await refresh();} finally {update({pending:false});}}
+ };
+ const openChat = (sessionId: string) => void navigate({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: project.id, sessionId } });
 	const mention = group ? draft.match(/(?:^|\s)@([^@\n]*)$/) : null;
 	const mentionOptions = mention ? candidates.filter(c => c.member.name.toLowerCase().startsWith(mention[1].toLowerCase())) : [];
 	const send = async () => {
@@ -188,11 +223,11 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 		const retry = prev?.target === target && prev.text === text && prev.group === group ? prev : undefined;
 		const id = retry?.id ?? (group ? GROUP : DIRECT) + crypto.randomUUID();
 		const autoRoute = retry?.autoRoute ?? auto;
-		const secure = retry?.secure ?? Boolean(auto || dormant || selected?.harness==="claude-code" || snapshot?.controller === "stopped");
+		const secure = retry?.secure ?? Boolean(auto || dormant || selected?.harness!=="codex" || snapshot?.controller === "stopped");
 		update({ receipt: { target, text, group, id, secure, autoRoute }, pending: true, notice: "" });
 		let sessionId = target;
 		let requestedAccountId: string | undefined;
- let provider: "codex"|"claude" = selected?.harness==="claude-code" ? "claude" : "codex";
+ let provider: TeamProvider = teamProviderForHarness(selected?.harness ?? "") ?? "codex";
 		try {
 			if (dormant) {
 				// Only Send may create a conversation. Check a subscription before
@@ -202,7 +237,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 				const account = launchAccount ? eligible.find(a=>a.id===launchAccount) : eligible.find(a=>a.provider==="codex"&&a.default) ?? eligible.find(a=>a.provider==="codex") ?? eligible.find(a=>a.default) ?? eligible[0];
 				if(accountError||!account) throw new Error(t("team.subscriptionRequired"));
 				requestedAccountId=account.id;
- provider=account.provider==="claude"?"claude":"codex";
+ provider=account.provider as TeamProvider;
 				const {data: fresh,error: readError} = await apiClient.GET("/api/v1/projects/{id}",{params:{path:{id:project.id}}});
 				if(readError||fresh?.status!=="ok"||!fresh.project||"resolveError" in fresh.project||fresh.project.id!==project.id) throw new Error(t("team.chatLoadFailed"));
 				const p = fresh.project;
@@ -212,7 +247,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 					if(saveError||!saved?.project) throw new Error(apiErrorMessage(saveError,t("team.saveFailed")));
 					queryClient.setQueryData(["project",p.id],saved.project);
 				} else if(roster.find(m=>m.id===dormant.id)?.archived) throw new Error(t("team.chatArchived"));
-				const {data:created,error:launchError}=await apiClient.POST("/api/v1/orchestrators/delegate",{body:{projectId:p.id,brief:"",teamMemberId:dormant.id,clientRequestId:id,agent:provider==="claude"?"claude-code":"codex",mode:"chat",approvalMode:"accept-edits",accountId:account.id}});
+				const {data:created,error:launchError}=await apiClient.POST("/api/v1/orchestrators/delegate",{body:{projectId:p.id,brief:"",teamMemberId:dormant.id,clientRequestId:id,agent:teamHarnessForProvider(provider),mode:"chat",approvalMode:"accept-edits",accountId:account.id}});
 				if(launchError||!created?.workerId) throw new Error(apiErrorMessage(launchError,t("team.resumeFailed")));
 				sessionId=created.workerId;
 				update({target:sessionId, receipt:{target:sessionId,text,group,id,secure,autoRoute}});
@@ -230,7 +265,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 					await new Promise(resolve=>setTimeout(resolve,1000));
 				}
 				if(!fresh||!safeTeamSettings(fresh.settings)) throw new Error(t("team.routeChanged"));
-				if(dormant || provider==="claude" || !nativeSubscription(fresh)) {
+				if(dormant || provider!=="codex" || !nativeSubscription(fresh)) {
 					const [binding,accounts]=await Promise.all([
 						apiClient.GET("/api/v1/agents/accounts/sessions/{sessionId}",{params:{path}}),
 						apiClient.GET("/api/v1/agents/accounts",{params:{query:{cached:true}}}),
@@ -240,7 +275,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 				if(autoRoute && fresh.controller==="ready") {
 					const {data:catalog,error}=await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/models",{params:{path}});
 					if(error||!catalog||!routeSettingsMatch(catalog.selected,fresh.settings)||!preferences.settings||preferences.error) throw new Error(t("team.routeUnavailable"));
-					const models=catalog.models.filter(m=>m.id!=="default"&&!preferences.settings?.harnessDefaults?.[provider==="claude"?"claude-code":"codex"]?.disabledModels?.includes(m.id));
+					const models=catalog.models.filter(m=>m.id!=="default"&&!preferences.settings?.harnessDefaults?.[teamHarnessForProvider(provider)]?.disabledModels?.includes(m.id));
 					const recommendation=suggestTeamRoute(text,models,fresh.settings);
 					if(!recommendation && provider==="codex") throw new Error(t("team.routeUnavailable"));
 					if(recommendation && (recommendation.model!==fresh.settings.model||recommendation.effort!==fresh.settings.reasoningEffort)){
@@ -263,15 +298,19 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 			<Button type="button" size="sm" aria-pressed={!panel && group} variant={!panel && group ? "secondary" : "quiet"} disabled={pending} onClick={() => { setPanel(null); if (!group) { stickToEnd.current = true; update({ group: true, notice: "" }); } }}>{t("team.group")}</Button>
 			<Button type="button" size="sm" aria-pressed={!panel && !group} variant={!panel && !group ? "secondary" : "quiet"} disabled={pending} onClick={() => { setPanel(null); if (group) { stickToEnd.current = true; update({ group: false, notice: "" }); } }}>{t("team.direct")}</Button>
 			{workspace ? <>
-				<Button type="button" size="sm" aria-pressed={panel === "workflow"} variant={panel === "workflow" ? "secondary" : "quiet"} disabled={pending} onClick={() => setPanel("workflow")}>{t("team.workflowTitle")}</Button>
+				<Button type="button" size="sm" aria-pressed={panel === "workflow"} variant={panel === "workflow" ? "secondary" : "quiet"} disabled={pending} onClick={() => {setWorkflowDraft("");setPanel("workflow");}}>{t("team.workflowTitle")}</Button>
 				<Button type="button" size="sm" aria-pressed={panel === "usage"} variant={panel === "usage" ? "secondary" : "quiet"} disabled={pending} onClick={() => setPanel("usage")}>{t("team.usageTitle")}</Button>
 			</> : null}
 		</div>
 		{list.isError || pages.some((page) => page.isError) ? <p role="alert" className="text-sm text-destructive">{t("team.chatLoadFailed")}</p> : null}
-		{list.isLoading ? <p className="text-sm text-muted-foreground">{t("team.chatLoading")}</p> : null}
+		{workspace && !panel && recent.length ? <details className="text-sm">
+   <summary>{t("team.activity")}</summary>
+   <div className="space-y-1 py-2">{recent.map(session=>{const history=histories.get(session.id);return <div key={session.id} className="flex flex-wrap items-center gap-2"><span>{memberName(session)} · {session.harness} · {history?.controller??session.displayStatus}</span>{history ? <span className="text-muted-foreground">{t("team.activityQueue",{count:history.turns.filter(turn=>turn.state==="queued").length})}</span>:null}<Button size="sm" variant="quiet" onClick={()=>openChat(session.id)}>{t("team.openChat")}</Button></div>;})}</div>
+  </details>:null}
+  {list.isLoading ? <p className="text-sm text-muted-foreground">{t("team.chatLoading")}</p> : null}
 		{recent.length === 0 && !list.isLoading ? <p className="text-sm text-muted-foreground">{t("team.noChats")}</p> : null}
 
-		{workspace ? <div hidden={panel !== "workflow"} className={panel === "workflow" ? "min-h-0 flex-1 overflow-y-auto pb-3" : ""}><ProjectTeamWorkflow project={project} sessions={recent} /></div> : null}
+		{workspace ? <div hidden={panel !== "workflow"} className={panel === "workflow" ? "min-h-0 flex-1 overflow-y-auto pb-3" : ""}><ProjectTeamWorkflow key={workflowDraft} project={project} sessions={recent} initialGoal={workflowDraft} /></div> : null}
 		{workspace && panel === "usage" ? <div className="min-h-0 flex-1 overflow-y-auto pb-3"><ProjectTeamUsage project={project} sessions={sessions} /></div> : null}
 		<div hidden={panel !== null} ref={feedRef} onScroll={(event) => { const el = event.currentTarget; stickToEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} className={workspace ? "min-h-0 flex-1 space-y-4 overflow-y-auto py-4" : "max-h-96 space-y-3 overflow-y-auto rounded-md border p-3"}>
 			{rows.map(({ session, message }) => <div key={session.id + ":" + message.id} className="min-w-0 space-y-1 break-words">
@@ -283,7 +322,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 					<Button size="sm" variant="quiet" type="button" onClick={() => void navigate({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: project.id, sessionId: session.id } })}>{t("team.openNamedChat", { name: memberName(session) })}</Button>
 					{group && message.role === "assistant" && !message.streaming ? <Button size="sm" variant="quiet" type="button" disabled={pending} onClick={() => { update({ draft: (memberName(session) + ":\n" + message.text).slice(0, 4000), target: "", forwarding:true, notice: t("team.forwardPrepared", { name: memberName(session) }) }); }}>{t("team.forward")}</Button> : null}
 				</div>
-				{message.role === "user" && histories.get(session.id)?.turns?.find(turn=>turn.id===message.turnId)?.state==="queued" ? <span className="text-xs text-muted-foreground">{t("team.queued")}</span>:null}
+				{message.role === "user" && histories.get(session.id)?.turns?.find(turn=>turn.id===message.turnId)?.state==="queued" ? <div className="flex items-center gap-2"><span className="text-xs text-muted-foreground">{t("team.queued")}</span><Button size="sm" variant="quiet" disabled={pending} onClick={()=>void cancelQueued(session.id,message.turnId!)}>{t("team.queueCancel")}</Button>{canMoveEarlier(histories.get(session.id),message.turnId!)&&!message.clientMessageId?.startsWith(GROUP+"workflow-")&&!message.clientMessageId?.startsWith(GROUP+"readonly-") ? <Button size="sm" variant="quiet" disabled={pending} onClick={()=>void moveEarlier(session.id,message.turnId!)}>{t("team.queueMoveEarlier")}</Button>:null}</div>:null}
 				{workspace ? <ChatLinkProvider sessionId={session.id} onFileOpen={(path, line) => { useUiStore.getState().requestWorkspaceFileOpen(session.id, path, undefined, undefined, line); openChat(session.id); }}>
 					<ChatMarkdown text={message.text} inertImages linkPreviews={false} />
 				</ChatLinkProvider> : <p className="whitespace-pre-wrap break-words text-sm">{message.text}</p>}
@@ -303,24 +342,33 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 			{workspace ? <span className="text-xs text-muted-foreground">{t("team.providerBoundary")}</span>:null}
 			{workspace && dormant ? <span className="text-xs text-muted-foreground">{t("team.newWorkforceConversation")}</span>:null}
 		{workspace&&dormant ? <label className="flex flex-col gap-1 text-sm">{t("team.providerChoice")}
-            <select className="rounded-md border bg-background p-2" value={launchProvider} disabled={pending} onChange={e=>{setLaunchProvider(e.target.value as ""|"codex"|"claude");setLaunchAccount("");}}>
-              <option value="">{t("team.autoSubscription")}</option><option value="codex">Codex</option><option value="claude">Claude Code</option>
+            <select className="rounded-md border bg-background p-2" value={launchProvider} disabled={pending} onChange={e=>{setLaunchProvider(e.target.value as ""|TeamProvider);setLaunchAccount("");}}>
+              <option value="">{t("team.autoSubscription")}</option><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="agy">Antigravity (AGY)</option>
             </select></label>:null}
         {workspace&&dormant ? <label className="flex flex-col gap-1 text-sm">{t("team.accountOverride")}
 			<select className="rounded-md border bg-background p-2" value={launchAccount} disabled={pending} onChange={e=>setLaunchAccount(e.target.value)}>
-				<option value="">{t("team.autoSubscription")}</option>{(launchAccounts.data??[]).filter(a=>!launchProvider||a.provider===launchProvider).map(a=><option key={a.id} value={a.id}>{a.provider} · {a.name||a.email||a.id}</option>)}
-			</select>{!launchAccounts.isPending&&!launchAccounts.data?.length ? <span role="status">{t("team.subscriptionRequired")}</span>:null}
+				<option value="">{t("team.autoSubscription")}</option>{(launchAccounts.data??[]).filter(a=>subscriptionAccount(a)&&(!launchProvider||a.provider===launchProvider)).map(a=><option key={a.id} value={a.id}>{a.provider} · {a.name||a.email||a.id}</option>)}
+			</select>{!launchAccounts.isPending&&!launchAccounts.data?.some(subscriptionAccount) ? <span role="status">{t("team.subscriptionRequired")}</span>:null}
 		</label>:null}
-		<div className="flex flex-wrap gap-2">
+  {workspace ? <details className="text-sm">
+   <summary>{t("team.providerInventory")}</summary>
+   <div className="space-y-1 py-2">
+    {(launchAccounts.data??[]).map(a=><p key={a.id}>{a.provider} · {a.name||a.id} · {t(subscriptionAccount(a)?"team.providerEligible":!["codex","claude","agy"].includes(a.provider)?"team.providerUnsupported":a.kind!=="subscription"?"team.providerMetered":"team.providerUnavailable")}</p>)}
+    {(providerCatalog.data?.installed??[]).filter(a=>!teamProviderForHarness(a.id)).map(a=><p key={a.id}>{a.label} · {t(providerCatalog.data?.authorized?.some(x=>x.id===a.id)?"team.providerAuthorizedUnsupported":"team.providerUnsupported")}</p>)}
+    {providerCatalog.isError||launchAccounts.isError ? <p>{t("team.routeUnavailable")}</p> : null}
+   </div>
+  </details>:null}
+  <div className="flex flex-wrap gap-2">
 			{selected ? <Button size="sm" variant="quiet" type="button" onClick={() => void navigate({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: project.id, sessionId: selected.id } })}>{t("team.openRecipientChat", { name: memberName(selected) })}</Button> : null}
 			{canResume ? <Button size="sm" variant="secondary" type="button" disabled={pending} onClick={() => void resume()}>{t("team.resumeRecipient", { name: selected ? memberName(selected) : "" })}</Button> : null}
-			{workspace && selected?.harness === "codex" && snapshot?.controller === "ready" && !readiness.isError && !selected.isTerminated && !selected.hibernatedAt && !byID.get(selected.teamMemberId ?? "")?.archived ? <Button size="sm" variant="quiet" aria-expanded={routing} disabled={pending} onClick={() => { if(auto) update({target}); setRouting(!routing); }}>{t("team.routeTitle")}</Button> : null}
+			{workspace && selected && snapshot?.controller === "ready" && !readiness.isError && !selected.isTerminated && !selected.hibernatedAt && !byID.get(selected.teamMemberId ?? "")?.archived ? <Button size="sm" variant="quiet" aria-expanded={routing} disabled={pending} onClick={() => { if(auto) update({target}); setRouting(!routing); }}>{t("team.routeTitle")}</Button> : null}
 			<Button size="sm" variant="quiet" type="button" disabled={pending || list.isFetching || readiness.isFetching} onClick={() => void refresh()}>{t("team.chatRefresh")}</Button>
 		</div>
 		<label className="text-sm">{t("team.message")}<Textarea placeholder={workspace ? t("team.mentionHelp") : undefined} value={draft} maxLength={4000} disabled={pending} onChange={(event) => update({ draft: event.target.value, notice: "" })} /></label>
 		{workspace && draft.trim() && !mentionOptions.length && !draft.includes(concise) && draft.trimEnd().length + concise.length + 2 <= 4000 ? <div className="flex justify-end"><Button size="sm" variant="quiet" disabled={pending} onClick={() => update({ draft: draft.trimEnd() + "\n\n" + concise, notice: "" })}>{t("team.concisePrompt")}</Button></div> : null}
-		{mentionOptions.length ? <div className="flex flex-wrap gap-1">{mentionOptions.map((candidate) => <Button key={candidate.member.id} size="sm" variant="secondary" disabled={pending} onClick={() => { setRouting(false); update({ target: candidate.sessionId ?? "member:"+candidate.member.id, forwarding:false, draft: draft.slice(0, mention!.index).trimEnd() + " ", notice: "" }); }}>@{candidate.member.name}</Button>)}</div> : null}
-		{workspace && selected?.harness === "codex" && snapshot?.controller === "ready" && !readiness.isError && !selected.isTerminated && !selected.hibernatedAt && !byID.get(selected.teamMemberId ?? "")?.archived && routing ? <div className="max-h-64 overflow-y-auto"><ProjectTeamRouting key={target} sessionId={target} settings={snapshot.settings} draft={draft} pending={pending} setPending={value => update({ pending: value })} refresh={refresh} /></div> : null}
+		{workspace && group && !manualTarget && draft.trim() && !composer.forwarding && !mention && !/@\S/.test(draft) ? <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={()=>{setWorkflowDraft(draft.trim());setPanel("workflow");}}>{t("team.planCollaboration")}</Button>:null}
+  {mentionOptions.length ? <div className="flex flex-wrap gap-1">{mentionOptions.map((candidate) => <Button key={candidate.member.id} size="sm" variant="secondary" disabled={pending} onClick={() => { setRouting(false); update({ target: candidate.sessionId ?? "member:"+candidate.member.id, forwarding:false, draft: draft.slice(0, mention!.index).trimEnd() + " ", notice: "" }); }}>@{candidate.member.name}</Button>)}</div> : null}
+		{workspace && selected && snapshot?.controller === "ready" && !readiness.isError && !selected.isTerminated && !selected.hibernatedAt && !byID.get(selected.teamMemberId ?? "")?.archived && routing ? <div className="max-h-64 overflow-y-auto"><ProjectTeamRouting key={target} harness={selected.harness} sessionId={target} settings={snapshot.settings} draft={draft} pending={pending} setPending={value => update({ pending: value })} refresh={refresh} /></div> : null}
 		{blocker || mentionOptions.length ? <p role="status" className="text-sm text-muted-foreground">{mentionOptions.length ? t("team.chooseAgent") : blocker}</p> : null}
 		<Button type="button" disabled={Boolean(blocker) || mentionOptions.length > 0} onClick={() => void send()}>{(selected || dormant) ? t(snapshot?.controller==="busy" ? "team.queueTo" : group ? "team.sendGroupTo" : "team.sendDirectTo", { name: selected ? memberName(selected) : dormant?.name }) : t("team.send")}</Button>
 		{notice ? <p role="status" className="text-sm">{notice}</p> : null}

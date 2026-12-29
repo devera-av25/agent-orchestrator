@@ -156,11 +156,11 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 		}
 		spawnCfg.TeamMemberID = member.ID
 		spawnCfg.Harness = domain.HarnessCodex
-		if in.RequestedAgent == domain.HarnessClaudeCode {
+		if in.RequestedAgent != "" && in.RequestedAgent != domain.HarnessCodex {
 			if in.AccountID == "" || strings.TrimSpace(in.Brief) != "" {
-				return DelegateTaskOutcome{}, apierr.Invalid("INVALID_TEAM_LAUNCH", "Claude team chats require an explicit subscription and empty initial brief", nil)
+				return DelegateTaskOutcome{}, apierr.Invalid("INVALID_TEAM_LAUNCH", "Additional team providers require an explicit subscription and empty initial brief", nil)
 			}
-			spawnCfg.Harness = domain.HarnessClaudeCode
+			spawnCfg.Harness = in.RequestedAgent
 		}
 		spawnCfg.RequestedMode = domain.SessionModeChat
 		spawnCfg.AgentConfig = ports.AgentConfig{Model: member.Model, DefaultModel: member.Model == "", Effort: member.Effort, Permissions: domain.PermissionModeAcceptEdits}

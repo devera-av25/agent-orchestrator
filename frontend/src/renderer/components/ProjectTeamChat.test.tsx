@@ -254,12 +254,13 @@ it("routes an unaddressed group task to the existing QA conversation, applies ad
 	view.unmount();client.clear();
 });
 
-it.each(["codex","claude"] as const)("binds a dormant global identity using %s only on Send", async (provider) => {
+it.each(["codex","claude","agy"] as const)("binds a dormant global identity using %s only on Send", async (provider) => {
 	const global = {id:"a0000000-0000-4000-8000-000000000006",name:"AI Database Engineer",role:"Database Engineer"};
 	const settings={approvalMode:"accept-edits" as const,model:"native",reasoningEffort:"high"};
 	const account={authenticationState:"unknown" as const,authMode:provider==="codex"?"chatgpt":undefined};
 	mocks.get.mockImplementation(async (route,options)=>{
 		if(route==="/api/v1/settings/workforce")return {data:{revision:"v1",members:[global]}};
+		if(route==="/api/v1/agents")return {data:{installed:[{id:"deepseek-harness",label:"DeepSeek"}],authorized:[{id:"deepseek-harness",label:"DeepSeek"}]}};
 		if(route==="/api/v1/agents/accounts")return {data:{accounts:[{id:"paid",provider:"codex",kind:"api_key",default:true,signedIn:true,loggedIn:true},{id:"sub",provider,kind:"subscription",default:false,signedIn:true,loggedIn:true}]}};
 		if(route==="/api/v1/agents/accounts/sessions/{sessionId}")return {data:{[provider]:"sub"}};
 		if(route==="/api/v1/projects/{id}")return {data:{status:"ok",project}};
@@ -276,11 +277,12 @@ it.each(["codex","claude"] as const)("binds a dormant global identity using %s o
 	await waitFor(()=>expect(send).toBeEnabled());
 	expect(mocks.put).not.toHaveBeenCalled();
 	expect(mocks.post).not.toHaveBeenCalled();
+	await screen.findByText(/DeepSeek ·/);
 	fireEvent.click(send);
 	await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(2));
 	expect(mocks.put).toHaveBeenCalledTimes(1);
 	expect(mocks.post.mock.calls[0][0]).toBe("/api/v1/orchestrators/delegate");
-	expect(mocks.post.mock.calls[0][1].body).toMatchObject({projectId:"p",teamMemberId:global.id,brief:"",accountId:"sub",agent:provider==="codex"?"codex":"claude-code"});
+	expect(mocks.post.mock.calls[0][1].body).toMatchObject({projectId:"p",teamMemberId:global.id,brief:"",accountId:"sub",agent:provider==="claude"?"claude-code":provider});
 	expect(mocks.post.mock.calls[1][1]).toMatchObject({params:{path:{sessionId:"new"}},body:{text:"Fix the database index",clientMessageId:mocks.post.mock.calls[0][1].body.clientRequestId}});
 	await waitFor(()=>expect(screen.getByLabelText("Message")).toHaveValue(""));
 	view.unmount();client.clear();
@@ -309,4 +311,26 @@ it("queues to a busy agent and sends independently to another agent", async () =
     await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(2));
     expect(mocks.post.mock.calls.map(c=>c[1].params.path.sessionId)).toEqual(["d","a"]);
     view.unmount();client.clear();
+});
+
+it("reorders only adjacent group queue entries and cancels by native receipt", async () => {
+ const queued = [
+  {...msg("m1","one","user","ao-team-group-one"),text:"Queued one",createdAt:"2026-01-01T00:00:01Z",sequence:1},
+  {...msg("m2","two","user","ao-team-group-two"),text:"Queued two",createdAt:"2026-01-01T00:00:02Z",sequence:2},
+  {...msg("m3","three","user","ao-team-dm-three"),text:"Private queued",createdAt:"2026-01-01T00:00:03Z",sequence:3},
+ ];
+ const turns = ["one","two","three"].map((id,i)=>({id,state:"queued",requestedAt:new Date(i*1000).toISOString()})) as Snapshot["turns"];
+ mocks.get.mockImplementation(async (route,options)=>{
+  if (options?.params?.path?.sessionId==="d") return {data:snapshot("d",{controller:"busy",messages:queued,turns})};
+  return reply(route,options);
+ });
+ const {client,view}=setup();
+ await screen.findByText("Queued two");
+ expect(screen.getAllByRole("button",{name:"Move earlier"})).toHaveLength(1);
+ fireEvent.click(screen.getByRole("button",{name:"Move earlier"}));
+ await waitFor(()=>expect(mocks.post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/queue/reorder",{params:{path:{sessionId:"d"}},body:{turnIds:["two","one","three"]}}));
+ await waitFor(()=>expect(screen.getAllByRole("button",{name:"Cancel queued message"})[0]).toBeEnabled());
+ fireEvent.click(screen.getAllByRole("button",{name:"Cancel queued message"})[0]);
+ await waitFor(()=>expect(mocks.post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/cancel",{params:{path:{sessionId:"d",turnId:"one"}}}));
+ view.unmount();client.clear();
 });

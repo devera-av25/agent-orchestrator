@@ -20,7 +20,10 @@ func (s *Service) checkTeamMessage(ctx context.Context, record domain.SessionRec
 		record.HibernatedAt != nil || record.CloudOrigin != nil {
 		return ErrTeamMessageUnavailable
 	}
-	if record.Harness == domain.HarnessClaudeCode && (s.teamSubscriptionCheck == nil || s.teamSubscriptionCheck(ctx, record.ID, record.Harness) != nil) {
+	if teamidentity.IsReadOnlyWorkflowMessage(msg.ClientMessageID) && record.Harness != domain.HarnessCodex {
+		return ErrTeamMessageUnavailable
+	}
+	if record.Harness != domain.HarnessCodex && (s.teamSubscriptionCheck == nil || s.teamSubscriptionCheck(ctx, record.ID, record.Harness) != nil) {
 		return ErrTeamMessageUnavailable
 	}
 	id, err := teamidentity.Read(s.dataDir, record.ProjectID, record.ID, record.CreatedAt)

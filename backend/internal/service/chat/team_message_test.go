@@ -106,9 +106,16 @@ func TestTeamMessageNativeReceipt(t *testing.T) {
 	}
 }
 
-func TestTeamWorkflowThreeNativeTurns(t *testing.T)    { teamWorkflowNativeTurns(t, false) }
-func TestTeamWorkflowParallelNativeTurns(t *testing.T) { teamWorkflowNativeTurns(t, true) }
-func teamWorkflowNativeTurns(t *testing.T, parallel bool) {
+func TestTeamWorkflowThreeNativeTurns(t *testing.T) {
+	teamWorkflowNativeTurns(t, false, domain.HarnessCodex)
+}
+func TestTeamWorkflowParallelNativeTurns(t *testing.T) {
+	teamWorkflowNativeTurns(t, true, domain.HarnessCodex)
+}
+func TestTeamWorkflowMixedNativeTurns(t *testing.T) {
+	teamWorkflowNativeTurns(t, false, domain.HarnessAgy)
+}
+func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domain.AgentHarness) {
 	ctx := t.Context()
 	st := openStore(t)
 	dataDir := t.TempDir()
@@ -127,8 +134,9 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool) {
 		t.Fatal(err)
 	}
 	providers := make(map[domain.SessionID]*fakeConversation)
+	harnesses := map[domain.SessionID]domain.AgentHarness{ids[0]: domain.HarnessCodex, ids[1]: developerHarness, ids[2]: domain.HarnessCodex}
 	for i, id := range ids {
-		rec, err := st.CreateSession(ctx, domain.SessionRecord{ID: id, ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()})
+		rec, err := st.CreateSession(ctx, domain.SessionRecord{ID: id, ProjectID: testProject, Kind: domain.KindWorker, Harness: harnesses[id], Mode: domain.SessionModeChat, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +150,7 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool) {
 	svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st), PageReader: boundedSnapshotReader(st), DataDir: dataDir, NewID: rand.Text, Drivers: fakeRegistry{driver: fakeDriver{start: func(cfg ports.ChatStartConfig) (ports.ChatConversation, error) { return providers[cfg.SessionID], nil }}}, Log: slog.New(slog.DiscardHandler)})
 	t.Cleanup(func() { svc.StopAll(context.Background()) })
 	for _, id := range ids {
-		c, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: id, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(), Permissions: domain.PermissionModeAcceptEdits})
+		c, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: id, ProjectID: testProject, Harness: harnesses[id], WorkspacePath: t.TempDir(), Permissions: domain.PermissionModeAcceptEdits})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -151,6 +159,18 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool) {
 		}
 	}
 	req := chatsvc.TeamWorkflowRequest{ID: "b1111111-1111-4111-8111-111111111111", Architect: ids[0], Developer: ids[1], Reviewer: ids[2], Goal: "Read-only fixture", Parallel: parallel}
+	if developerHarness != domain.HarnessCodex {
+		svc.SetTeamSubscriptionCheck(func(_ context.Context, id domain.SessionID, h domain.AgentHarness) error {
+			if id != ids[1] || h != developerHarness {
+				t.Errorf("unexpected account check: %s %s", id, h)
+			}
+			return nil
+		})
+		if _, err := svc.StartTeamWorkflow(ctx, testProject, req); err == nil {
+			t.Fatal("mixed read-only accepted")
+		}
+		req.Implement = true
+	}
 	if parallel {
 		invalid := req
 		invalid.Implement = true
@@ -209,7 +229,7 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool) {
 		return err == nil && run.State == "completed" && len(run.TurnIDs) == 3
 	})
 	for _, id := range ids {
-		if len(providers[id].sentTexts()) != 1 || !providers[id].sentMessages()[0].Settings.ReadOnly {
+		if len(providers[id].sentTexts()) != 1 || providers[id].sentMessages()[0].Settings.ReadOnly != (!req.Implement || id != ids[1]) {
 			t.Fatal("duplicate provider turn")
 		}
 	}

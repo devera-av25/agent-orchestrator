@@ -113,4 +113,6 @@ func (h AgentHarness) IsKnown() bool {
 }
 
 // TeamChatHarness is the native team transport allowlist.
-func TeamChatHarness(h AgentHarness) bool { return h == HarnessCodex || h == HarnessClaudeCode }
+func TeamChatHarness(h AgentHarness) bool {
+	return h == HarnessCodex || h == HarnessClaudeCode || h == HarnessAgy
+}

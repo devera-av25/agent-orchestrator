@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {recommendRecipient,subscriptionAccount,nativeSubscription,subscriptionBindingAllowed} from "./workforce-routing";
+import {recommendRecipient,subscriptionAccount,nativeSubscription,subscriptionBindingAllowed,recommendWorkflowParticipants,teamProviderForHarness} from "./workforce-routing";
 import type {components} from "../../api/schema";
 const candidates = ["Architect","Developer","QA Engineer","Database Engineer","Frontend Developer","Security Engineer"].map((role,i)=>({member:{id:String(i),name:"AI "+role,role},sessionId:i<3?String(i):undefined}));
 describe("local workforce routing",()=>{
@@ -18,11 +18,19 @@ describe("local workforce routing",()=>{
 		expect(recommendRecipient("@AI Developer @AI Architect",candidates)).toBeUndefined();
 		expect(recommendRecipient("@Unknown fix the bug",candidates)).toBeUndefined();
 	});
-	it("excludes API keys, metered, and unverified accounts",()=>{
+	it("recommends distinct existing participants, never invents a missing or ambiguous role",()=>{
+  expect(recommendWorkflowParticipants(candidates)).toEqual({architect:"0",developer:"1",reviewer:"2"});
+  expect(recommendWorkflowParticipants([...candidates,{member:{id:"duplicate",name:"Second Architect",role:"Architect"},sessionId:"duplicate"}]).architect).toBe("");
+ });
+ it("excludes API keys, metered, and unverified accounts",()=>{
 		const account={provider:"codex",kind:"subscription",loggedIn:true,signedIn:true} as components["schemas"]["AgentAccountResponse"];
 		expect(subscriptionAccount(account)).toBe(true);
 		expect(subscriptionAccount({...account,kind:"api_key"})).toBe(false);
 		expect(subscriptionAccount({...account,provider:"claude"})).toBe(true);
+  expect(subscriptionAccount({...account,provider:"agy"})).toBe(true);
+  expect(teamProviderForHarness("deepseek-harness")).toBeUndefined();
+  expect(subscriptionAccount({...account,limits:{windows:[],extraUsage:{enabled:true}}} as typeof account)).toBe(false);
+  expect(subscriptionAccount({...account,limits:{windows:[{usedPercent:100}]}} as typeof account)).toBe(false);
         expect(subscriptionAccount({...account,provider:"claude",kind:"metered"})).toBe(false);
 		expect(subscriptionAccount({...account,problemKind:"rate_limited"})).toBe(false);
 		const snapshot={account:{authenticationState:"authenticated",authMode:"chatgpt"}} as components["schemas"]["ConversationSnapshotResponse"];

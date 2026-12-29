@@ -1,3 +1,4 @@
+import { ProjectTeamSidebarLink, supportsProjectTeam } from "./ProjectTeamSidebarLink";
 import { WorkerLabelContext, useWorkerLabels } from "./WorkerLabelContext";
 import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestionSidebarBanner";
 import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
@@ -2376,7 +2377,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const folders = useProjectFolders(folderScope);
 	const setFolderDraft = useSidebarViewStore((state) => state.setFolderDraft);
 	const namingFolder = useSidebarViewStore((state) => folderScope !== null && state.folderDraft?.scopeKey === folderScope.key);
-	const hasList = Boolean(workers?.length || folders?.length || namingFolder);
+	const hasList = Boolean(workers?.length || folders?.length || namingFolder || supportsProjectTeam(project));
 	const groupRef = useRef<HTMLDivElement>(null);
 	const setGroupNode = reorder?.setNodeRef;
 	const setGroupRef = useCallback((node: HTMLDivElement | null) => {
@@ -2679,6 +2680,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 			) : null}
 		</ContextMenu>
 		{removeDialog}
+		{expanded && supportsProjectTeam(project) ? <ProjectTeamSidebarLink projectId={project.id} /> : null}
 		{expanded && hasList ? (
 			<WorkerLabelContext.Provider value>
 			<SessionRowDisplayContext.Provider value={workerDisplay}>

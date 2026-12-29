@@ -1,3 +1,4 @@
+import { ProjectTeamSidebarLink, supportsProjectTeam } from "./ProjectTeamSidebarLink";
 import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestionSidebarBanner";
 import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
@@ -2565,6 +2566,7 @@ const ProjectItem = memo(function ProjectItem({
 					    and branches into each row (see .sidebar-tree in styles.css). The
 					    list opens, closes and gains its first session at full height in one
 					    frame, so the projects below never slide. */}
+					{expanded && supportsProjectTeam(workspace) ? <ProjectTeamSidebarLink projectId={workspace.id} /> : null}
 					{expanded && sessions.length > 0 && (
 						<div
 							ref={projectSessionsRef}

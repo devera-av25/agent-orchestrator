@@ -95,3 +95,24 @@ Use the same permanent profile and existing AutoShorts project. Quit Orchestrato
    All 17 checks should pass both before and after restart. This second invocation only reads through loopback HTTP. Keep the output and one group/DM screenshot for acceptance. The previous native model-level MCP discovery check already passed; do not repeat it just to verify local persistence. Actual retrieval of seeded content by the model can be verified separately with a single approved read-only turn if desired, and is not proven by this HTTP-only test.
 
 The remaining communication validation should need at most two new subscription turns when the Architect's original group test is already recorded. This check validates recent tagged native conversation history, not independent group-channel storage, automatic broadcast, autonomous agent-to-agent discussion, or automatic memory extraction.
+
+## Milestone 4.3 / 5 foundation: project team workspace and local usage
+
+Group chat is a project sidebar entry, directly above the existing native conversations when the project is expanded. Choose it to open the main workspace; the board remains available from its header. Project settings → AI team keeps identity management and an Open group chat shortcut. Group, Direct messages, Team workflow and Token usage use the same existing native session IDs, workflow journal and memory paths. The group composer accepts one explicitly selected recipient (the @ picker suggests matching identities); it is not a broadcast channel. Markdown uses the native renderer with image loading and link previews disabled; file links open the originating native session's Files view. Resume recipient requests the existing native resume endpoint only for an eligible stopped chat; it does not submit the draft or authorize another turn. Archived, terminated, hibernated, provisioning or incompatible permission states remain blocked.
+
+Token usage uses the upstream read-only local usage report for the current project over the last seven days, including today, in the desktop time zone. Project totals count recorded input, cache reads/writes and output once. Agent subtotals join conversation IDs to stable team member IDs; other sessions are listed separately. No recorded data is not a measured zero. Estimated API-equivalent cost is not subscription spending; unpriced activity is flagged. Subscription limits opens the existing local Limits view, whose values depend on provider support. The foundation does not make provider calls, route models automatically, enforce a token budget, change subscription settings or compress context.
+
+### Consolidated macOS acceptance (no new model turns)
+
+1. Quit Orchestrator Completely, pull the branch with `git pull --ff-only origin feature/local-teams-memory`, and relaunch with `./scripts/run-fork-local.sh`. Reuse your existing project and permanent profile.
+2. Expand AutoShorts in the sidebar and click Group chat. Verify the current group and forwarded responses appear in the central workspace, not inside settings. Open a native conversation and return; verify the draft and recipient remain during navigation. Verify Board still opens the existing project board.
+3. Select Direct messages, then QA. Verify `DM-TEST-001` appears here but not in Group chat. In Group chat type `@AI QA`, select the QA suggestion and verify the selected recipient changes; clear the test draft without sending. If an eligible recipient is stopped, use Resume recipient and wait for ready; do not send a message solely for this test. Check the existing workflow remains completed (3/3).
+4. Open Token usage. Inspect the project total, agent and conversation rows, and other conversations if present. Use Refresh and check that the report remains scoped to AutoShorts. If no usage has been recorded, that is an explicit unverified collection state, not zero usage. Check that the estimate is labelled separately from actual billing. Subscription limits and Detailed usage open the existing local usage page.
+5. With Orchestrator running, in a second Terminal tab in the fork checkout run:
+
+   ```bash
+   python3 scripts/fork-local-acceptance.py autoshorts --usage
+   ```
+
+   Expected 20/20: the original 17 checks plus three read-only usage-report shape, project scope and reconciliation checks. The script uses UTC buckets, so its total can differ from the desktop's local-time window. Empty reports pass the structural checks but print that collection is unproven. Do not reseed or repeat already completed tagged messages. No model turns or Git writes.
+6. Completely quit/relaunch once; verify the sidebar route, existing group/DM history and memory, then rerun the same command. Report both outputs and one screenshot each of Group chat and Token usage. Model recall and actual subscription quota values are separate checks, not proven by this report.

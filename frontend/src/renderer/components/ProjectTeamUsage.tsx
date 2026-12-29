@@ -1,0 +1,43 @@
+import { useTranslation } from "react-i18next";
+import { useNavigate } from "@tanstack/react-router";
+import type { components } from "../../api/schema";
+import { useUsageReport } from "../hooks/useUsageReport";
+import { formatUsd } from "../lib/usage-format";
+import { groupRecordedUsage, type UsageReportSession } from "../lib/usage-report";
+import { Button } from "./ui/button";
+
+type Project = components["schemas"]["Project"];
+type Session = components["schemas"]["ControllersSessionView"];
+
+export function ProjectTeamUsage({ project, sessions }: { project: Project; sessions: Session[] }) {
+	const { t, i18n } = useTranslation();
+	const navigate = useNavigate();
+	const report = useUsageReport(7, 0, project.id);
+	const data = report.isSuccess && !report.isPlaceholderData ? groupRecordedUsage(report.data, project.id, sessions) : undefined;
+	const locale = i18n.language;
+	const tokens = (count: number) => new Intl.NumberFormat(locale).format(count);
+	const entries = (rows: UsageReportSession[]) => <ul className="space-y-1">{rows.map((row) => <li key={row.sessionId} className="flex flex-wrap justify-between gap-2 text-sm"><span>{row.title || row.sessionId}</span><span className="text-muted-foreground">{t("team.usageTokens", { value: tokens(row.tokens) })}</span></li>)}</ul>;
+	return <section aria-label={t("team.usageTitle")} className="space-y-3">
+		<div className="flex flex-wrap items-center justify-between gap-2">
+			<h2 className="text-subtitle font-medium">{t("team.usageTitle")}</h2>
+			<Button variant="quiet" size="sm" disabled={report.isFetching} onClick={() => void report.refetch()}>{t("usage.refresh")}</Button>
+		</div>
+		<p className="text-sm text-muted-foreground">{t("team.usageWindow")}</p>
+		{report.isError ? <p role="alert" className="text-sm text-destructive">{t("team.usageUnavailable")}</p> : null}
+		{!data && !report.isError ? <p className="text-sm text-muted-foreground">{t("team.chatLoading")}</p> : null}
+		{data ? <>
+			<div className="space-y-1 border-b pb-3">
+				<p className="text-heading font-medium">{data.events ? t("team.usageTokens", { value: tokens(data.tokens) }) : t("team.usageNoData")}</p>
+				<p className="text-sm text-muted-foreground">{t("team.usageEstimate", { amount: data.pricedEvents ? formatUsd(data.costNanos, locale) : t("team.usageUnknown") })}</p>
+				{data.pricedEvents < data.events ? <p className="text-xs text-muted-foreground">{t("team.usagePartial")}</p> : null}
+			</div>
+			{(project.config?.teamMembers ?? []).map((member) => {
+				const rows = data.byMember.get(member.id) ?? [];
+				return <div key={member.id} className="space-y-1 border-b pb-3"><div className="flex justify-between gap-2"><span className="text-sm font-medium">{member.name}</span><span className="text-sm">{rows.length ? t("team.usageTokens", { value: tokens(rows.reduce((sum, row) => sum + row.tokens, 0)) }) : t("team.usageNoData")}</span></div>{entries(rows)}</div>;
+			})}
+			{data.unmapped.length ? <div className="space-y-1"><p className="text-sm font-medium">{t("team.usageUnassigned")}</p>{entries(data.unmapped)}</div> : null}
+		</> : null}
+		<p className="text-xs text-muted-foreground">{t("team.usageDisclaimer")}</p>
+		<div className="flex flex-wrap gap-2"><Button variant="secondary" size="sm" onClick={() => void navigate({ to: "/usage", search: { scope: "local", view: "limits" } })}>{t("team.usageLimits")}</Button><Button variant="quiet" size="sm" onClick={() => void navigate({ to: "/usage", search: { scope: "local", view: "spend" } })}>{t("team.usageDetails")}</Button></div>
+	</section>;
+}

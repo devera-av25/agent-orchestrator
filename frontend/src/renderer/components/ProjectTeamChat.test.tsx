@@ -32,6 +32,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 	useNavigate: () => mocks.navigate,
 }));
 vi.mock("./ProjectTeamWorkflow", () => ({ ProjectTeamWorkflow: () => null }));
+vi.mock("./chat/ChatMarkdown", () => ({ ChatLinkProvider: ({ children }: { children: React.ReactNode }) => children, ChatMarkdown: ({ text }: { text: string }) => <p>{text}</p> }));
 
 type Session = components["schemas"]["ControllersSessionView"];
 const members = [
@@ -53,9 +54,9 @@ const messages = [
 function snapshot(id: string, changes: Partial<Snapshot> = {}): Snapshot {
 	return { sessionId: id, controller: "ready", settings: { approvalMode: "accept-edits" }, messages: id === "a" ? messages : [], ...changes } as unknown as Snapshot;
 }
-function setup() {
+function setup(workspace = false) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	const mount = () => render(<QueryClientProvider client={client}><ProjectTeamChat project={project} /></QueryClientProvider>);
+	const mount = () => render(<QueryClientProvider client={client}><ProjectTeamChat project={project} workspace={workspace} /></QueryClientProvider>);
 	const view = mount();
 	return { client, view, mount };
 }
@@ -151,4 +152,24 @@ describe("team chat recipient and delivery", () => {
 		await waitFor(() => expect(screen.getByLabelText("Message")).toHaveValue(""));
 		view.unmount(); client.clear();
 	});
+});
+
+it("resumes only the selected stopped recipient without a send and preserves its draft", async () => {
+	let stopped = true;
+	mocks.get.mockImplementation(async (route, options) => {
+		if (options.params.path?.sessionId === "q") return { data: snapshot("q", { controller: stopped ? "stopped" : "ready" }) };
+		return reply(route, options);
+	});
+	mocks.post.mockImplementation(async () => { stopped = false; return { data: {} }; });
+	const { view, client } = setup(true);
+	await screen.findByText("Architect recommendation");
+	fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Review this @AI QA" } });
+	fireEvent.click(await screen.findByRole("button", { name: "@AI QA Engineer" }));
+	const resume = await screen.findByRole("button", { name: "Resume recipient: AI QA Engineer" });
+	fireEvent.click(resume);
+	await waitFor(() => expect(screen.getByRole("button", { name: "Send group message to AI QA Engineer" })).toBeEnabled());
+	expect(screen.getByLabelText("Message")).toHaveValue("Review this ");
+	expect(mocks.post).toHaveBeenCalledTimes(1);
+	expect(mocks.post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/resume-agent", { params: { path: { sessionId: "q" } } });
+	view.unmount(); client.clear();
 });

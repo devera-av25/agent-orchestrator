@@ -197,3 +197,18 @@ export function niceScale(peak: number, tickCount = 4): { max: number; ticks: nu
 	for (let value = 0; value <= max + step / 2; value += step) ticks.push(Number(value.toPrecision(12)));
 	return { max, ticks };
 }
+
+export function groupRecordedUsage(report: Pick<UsageReport, "rows" | "sessions">, projectId: string, sessions: readonly { id: string; teamMemberId?: string }[]) {
+	const owners = new Map(sessions.filter((session) => session.teamMemberId).map((session) => [session.id, session.teamMemberId!]));
+	const byMember = new Map<string, UsageReportSession[]>();
+	const unmapped: UsageReportSession[] = [];
+	for (const row of report.sessions) {
+		if (row.projectId !== projectId) continue;
+		const owner = owners.get(row.sessionId);
+		if (!owner) { unmapped.push(row); continue; }
+		const entries = byMember.get(owner) ?? [];
+		entries.push(row);
+		byMember.set(owner, entries);
+	}
+	return { byMember, unmapped, tokens: report.rows.reduce((sum, row) => sum + rowTokens(row), 0), events: report.rows.reduce((sum, row) => sum + row.events, 0), pricedEvents: report.rows.reduce((sum, row) => sum + row.pricedEvents, 0), costNanos: report.rows.reduce((sum, row) => sum + row.costNanos, 0) };
+}

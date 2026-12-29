@@ -98,7 +98,26 @@ def memory_checks(graphs):
             yield f"{role}: {scope} visibility", found == expected
 
 
-def verify(project, seed=False, request=call):
+def usage_checks(project, request=call):
+    report = request("/usage/report?" + urlencode({"projectId": project, "days": 7, "offset": 0, "tz": "UTC"}))
+    rows, sessions = report["rows"], report["sessions"]
+    counts = ("inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "events", "pricedEvents", "costNanos")
+    numeric = lambda item, keys: all(type(item.get(key)) is int and item[key] >= 0 for key in keys)
+    valid_rows = all(numeric(row, counts) and row["pricedEvents"] <= row["events"] for row in rows)
+    valid_sessions = all(numeric(row, ("tokens", "events", "pricedEvents", "costNanos")) and row["pricedEvents"] <= row["events"] for row in sessions)
+    yield "Usage: seven-day report and nonnegative recorded counters", report["days"] == 7 and valid_rows and valid_sessions
+    yield "Usage: project-scoped, unique session rows", all(row.get("projectId") == project and row.get("sessionId") for row in sessions) and len({row["sessionId"] for row in sessions}) == len(sessions)
+    if valid_rows and valid_sessions:
+        total = sum(row[key] for row in rows for key in counts[:4])
+        print(f"Recorded project tokens (UTC window): {total}; recorded sessions: {len(sessions)}")
+        if not rows:
+            print("No recorded usage in this window; collection not yet proven.")
+    else:
+        print("Usage counters invalid; no totals calculated.")
+    yield "Usage: recorded project and conversation totals reconcile", valid_rows and valid_sessions and sum(row[key] for row in rows for key in counts[:4]) == sum(row["tokens"] for row in sessions)
+
+
+def verify(project, seed=False, request=call, usage=False):
     run = request("/projects/" + quote(project, safe="") + "/team-workflow")
     if run["state"] != "completed" or len(run["turnIds"]) != 3:
         raise RuntimeError("Existing completed three-turn workflow required; do not rerun it just for this test")
@@ -131,6 +150,8 @@ def verify(project, seed=False, request=call):
                        and any(e["from"] == sessions[ids[role]]["teamMemberId"] and e["to"] == "session"
                                and e["relation"] == "owns_conversation" for e in edges)))
     checks += list(message_checks(histories)) + list(memory_checks(graphs))
+    if usage:
+        checks += list(usage_checks(project, request))
     for name, passed in checks:
         print(f"{'PASS' if passed else 'FAIL'}: {name}")
     total = sum(bool(passed) for _, passed in checks)
@@ -143,9 +164,10 @@ def main():
     parser.add_argument("project", help="Existing project ID, e.g. autoshorts")
     parser.add_argument("--seed-memory", action="store_true",
                         help="Append harmless test markers to the Architect's three local notes")
+    parser.add_argument("--usage", action="store_true", help="Also verify the upstream local project usage report (no model turns)")
     args = parser.parse_args()
     try:
-        return 0 if verify(args.project, args.seed_memory) else 1
+        return 0 if verify(args.project, args.seed_memory, usage=args.usage) else 1
     except (OSError, KeyError, ValueError, RuntimeError, TypeError) as error:
         print("Acceptance stopped:", error, file=sys.stderr)
         return 2

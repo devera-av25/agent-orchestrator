@@ -34,7 +34,7 @@ import { OrchestratorLookSettings } from "./projectbots/OrchestratorLookSettings
 import { OrchestratorReposSettings } from "./projectbots/OrchestratorReposSettings";
 import { SettingsRow } from "./settings/SettingsRow";
 import { Button } from "./ui/button";
-import { ProjectTeamChat } from "./ProjectTeamChat";
+import { useNavigate } from "@tanstack/react-router";
 import { ProjectTeamRoster } from "./ProjectTeamRoster";
 
 type Project = components["schemas"]["Project"];
@@ -153,6 +153,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	asOrchestrator: boolean;
 }) {
 	const { t } = useTranslation();
+	const navigateToTeam = useNavigate();
 	const queryClient = useQueryClient();
 	const workspaceQuery = useQuery({ ...workspaceQueryOptions, enabled: !hostId });
 	const remoteProjectQuery = useRemoteProjectQuery(hostId ?? "", projectId);
@@ -342,7 +343,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	};
 	if (section === "team") return !hostId && !isScratchProject ? <div className="flex flex-col gap-6">
 		<ProjectTeamRoster project={project} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} />
-		<ProjectTeamChat project={project} />
+		<Button type="button" variant="secondary" onClick={() => { useUiStore.getState().leaveSettings(); void navigateToTeam({ to: "/projects/$projectId", params: { projectId }, search: { view: "team" } }); }}>{t("team.openWorkspace")}</Button>
 	</div> : <p className="text-sm text-muted-foreground">{t("team.localOnly")}</p>;
 	return <>
 		<ConfirmDialog

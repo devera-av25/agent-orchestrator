@@ -73,6 +73,18 @@ class AcceptanceTest(unittest.TestCase):
                     "turns": [{"id": "turn", "state": "completed"}]}
         self.assertFalse(next(acceptance.message_checks({"architect": snapshot}))[1])
 
+    def test_usage_scope_and_reconciliation(self):
+        report = {"days": 7, "rows": [{"inputTokens": 10, "cacheReadTokens": 20,
+                  "cacheWriteTokens": 0, "outputTokens": 5, "events": 1, "pricedEvents": 0, "costNanos": 0}],
+                  "sessions": [{"projectId": "p", "sessionId": "a", "tokens": 35,
+                                "events": 1, "pricedEvents": 0, "costNanos": 0}]}
+        with redirect_stdout(io.StringIO()):
+            self.assertTrue(all(ok for _, ok in acceptance.usage_checks("p", lambda route: report)))
+            report["sessions"][0]["projectId"] = "other"
+            self.assertFalse(dict(acceptance.usage_checks("p", lambda route: report))["Usage: project-scoped, unique session rows"])
+            report["sessions"][0]["tokens"] = 34
+            self.assertFalse(dict(acceptance.usage_checks("p", lambda route: report))["Usage: recorded project and conversation totals reconcile"])
+
 
 if __name__ == "__main__":
     unittest.main()

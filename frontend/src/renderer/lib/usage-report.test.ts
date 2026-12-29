@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { groupRecordedUsage } from "./usage-report";
 import { describe, expect, it } from "vitest";
 import { niceScale, totalsOf, usageByHarness, usageByModel, usageByPeriod, usageByProject, usageSeries, type UsageReportRow, type UsageReportSession } from "./usage-report";
 
@@ -83,4 +84,21 @@ describe("usage report aggregation", () => {
 		expect(niceScale(1.4e9).max).toBe(1.5e9);
 		expect(niceScale(0)).toEqual({ max: 1, ticks: [0, 1] });
 	});
+});
+
+it("attributes recorded usage by stable identity, leaving unmapped conversations separate", () => {
+	const projectRows = [
+		{ sessionId: "a", projectId: "p", tokens: 10 },
+		{ sessionId: "b", projectId: "p", tokens: 20 },
+		{ sessionId: "unknown", projectId: "p", tokens: 30 },
+		{ sessionId: "a", projectId: "other", tokens: 999 },
+	];
+	const input = { rows: [row({ inputTokens: 10, cacheReadTokens: 20, cacheWriteTokens: 30, outputTokens: 40, events: 2, pricedEvents: 1, costNanos: 500 })], sessions: projectRows.map((item) => session(item)) };
+	const usage = groupRecordedUsage(input, "p", [{ id: "a", teamMemberId: "architect" }, { id: "b", teamMemberId: "architect" }]);
+	expect(usage.byMember.get("architect")?.map((entry) => entry.tokens)).toEqual([10, 20]);
+	expect(usage.unmapped.map((entry) => entry.tokens)).toEqual([30]);
+	expect(usage.tokens).toBe(100);
+	expect(usage.events).toBe(2);
+	expect(usage.pricedEvents).toBe(1);
+	expect(usage.costNanos).toBe(500);
 });

@@ -5982,4 +5982,10 @@ describe("Sidebar pins in their home group", () => {
 		expect(screen.queryByTestId(`session-list-${STANDALONE_WORKSPACE_ID}`)).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Open pinned note" })).not.toBeInTheDocument();
 	});
+	it("opens the local project group chat from the project sidebar", async () => {
+		mount([project("alpha", "Alpha", [worker("a-1", "worker", 1)])], ["alpha"]);
+		await userEvent.click(screen.getByRole("button", { name: "Group chat" }));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "alpha" }, search: { view: "team" } });
+	});
+
 });

@@ -404,3 +404,18 @@ recipient resume required:
    sending model turns. Restart and repeat the same command to verify persistence.
    Historic 3-agent fixture checks remain available; stopped controllers are marked
    SKIP for live routing instead of FAIL. A skipped probe is not a passing probe.
+
+### Compact conversation layout
+
+The Group chat and direct-message composer keep the agent selector and Send
+together beneath the message field. Auto-select remains the default for group
+chat. **Advanced** opens model routing, provider/account overrides, provider
+availability, recipient navigation and refresh without taking space from the
+conversation. Resume remains directly accessible for stopped eligible recipients.
+The workflow status is a compact button: select it to inspect its participants,
+native-turn count and result; Stop further handoffs remains visible while running.
+An explicit collaboration preview can still be reviewed before approval.
+
+After updating, revisit the existing completed run and open both popovers;
+close them and verify the transcript and draft remain. Switch to Direct messages
+and back; no model turn is needed. Repeat the unified acceptance command above.

@@ -5,6 +5,7 @@ import { ProjectSettingsSection } from "@aoagents/product-ui";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { Button } from "./ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { recommendCollaborationTeam, recommendWorkflowTeam } from "../lib/workforce-routing";
 import { useWorkforce } from "./GlobalWorkforce";
 import { defaultWorkflowAccount, initializeWorkflow, workflowAccounts, workflowSessionEligible, type WorkflowParticipant } from "../lib/team-workflow-initialization";
@@ -150,6 +151,11 @@ export function ProjectTeamWorkflow({ project, sessions, initialGoal = "", inlin
 		</div>;
 	};
 	const current: Run | undefined = status.data?.state !== "idle" ? status.data : undefined;
+	const runDetails = current ? <>
+		<p className="text-muted-foreground">{current.detail}</p>
+			<p className="text-muted-foreground">{t("team.workflowTurns", { count: current.turnIds.length })}</p>
+   {(current.participants??[current.architect,current.developer,current.reviewer]).map((id,i)=>{const session=active.find(s=>s.id===id);return <div key={id} className="flex flex-wrap justify-between gap-2"><span>{members.get(session?.teamMemberId??"")??id} · {session?.harness??t("team.usageUnknown")}</span><span>{current.state==="completed"?t("team.workflowDone"):current.turnIds[i]?session?.displayStatus??t("team.workflowDispatched"):t("team.workflowWaiting")}</span></div>;})}
+	</> : null;
 	const content = <>
   {planning ? <>
   <p className="text-sm text-muted-foreground">{t(inline ? "team.collaborationDescription" : "team.workflowDescription")}</p>
@@ -172,14 +178,19 @@ export function ProjectTeamWorkflow({ project, sessions, initialGoal = "", inlin
 			{inline ? <Button size="sm" variant="secondary" disabled={pending||Boolean(initialization.current)} onClick={onClose}>{t("team.collaborationClose")}</Button> : null}
 		</div>
 		</> : null}
+  <div className={inline ? "flex flex-wrap items-center gap-2" : "space-y-2"}>
   {running ? <Button type="button" variant="secondary" disabled={pending} onClick={() => void cancel()}>{t("team.workflowStop")}</Button> : null}
   {pending && starting.current ? <p role="status" className="text-sm text-muted-foreground">{t("team.workflowInitializing")}</p> : null}
-		{current ? <div role="status" className="space-y-1 rounded-md border p-3 text-sm">
-			<div className="font-medium">{t("team.workflowStatus", { state: current.state, stage: current.stage, count: current.participants?.length ?? 3 })}</div>
-			<p className="text-muted-foreground">{current.detail}</p>
-			<p className="text-muted-foreground">{t("team.workflowTurns", { count: current.turnIds.length })}</p>
-   {(current.participants??[current.architect,current.developer,current.reviewer]).map((id,i)=>{const session=active.find(s=>s.id===id);return <div key={id} className="flex flex-wrap justify-between gap-2"><span>{members.get(session?.teamMemberId??"")??id} · {session?.harness??t("team.usageUnknown")}</span><span>{current.state==="completed"?t("team.workflowDone"):current.turnIds[i]?session?.displayStatus??t("team.workflowDispatched"):t("team.workflowWaiting")}</span></div>;})}
-		</div> : null}
+    {current ? inline ? <Popover>
+      <PopoverTrigger asChild><Button type="button" size="sm" variant="quiet">{t("team.workflowStatus", { state: current.state, stage: current.stage, count: current.participants?.length ?? 3 })}</Button></PopoverTrigger>
+      <PopoverContent side="top" align="start" className="w-96 max-w-(--radix-popover-content-available-width) max-h-(--radix-popover-content-available-height) overflow-y-auto">
+        <div className="space-y-1 p-3 text-sm">{runDetails}</div>
+      </PopoverContent>
+    </Popover> : <div role="status" className="space-y-1 rounded-md border p-3 text-sm">
+      <div className="font-medium">{t("team.workflowStatus", { state: current.state, stage: current.stage, count: current.participants?.length ?? 3 })}</div>
+      {runDetails}
+    </div> : null}
+    </div>
 		{notice || status.isError || workforce.isError || accounts.isError ? <p role="alert" className="text-sm text-destructive">{notice || t(accounts.isError ? "team.subscriptionRequired" : "team.workflowLoadFailed")}</p> : null}
 	</>;
  return inline ? <div className="space-y-2">{content}</div> : <ProjectSettingsSection title={t("team.workflowTitle")}>{content}</ProjectSettingsSection>;

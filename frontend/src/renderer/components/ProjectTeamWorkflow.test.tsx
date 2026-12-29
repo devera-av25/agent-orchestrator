@@ -84,3 +84,25 @@ describe("team knowledge probe", () => {
   view.unmount();qc.clear();
  });
 });
+
+it.each(["completed","running"])("keeps the %s inline workflow details behind a compact trigger", async state => {
+ const project = {id:"p3",config:{teamMembers:[]}} as components["schemas"]["Project"];
+ mocks.get.mockReset(); mocks.post.mockReset();
+ mocks.get.mockImplementation(async route=>{
+  if(route.endsWith("/team-workflow"))return {data:{id:"r",state,stage:4,participants:["a","b","c","d"],turnIds:["1","2","3","4"],detail:"Run summary"}};
+  if(route.endsWith("/workforce"))return {data:{members:[],revision:"r"}};
+  return {data:{accounts:[]}};
+ });
+ const qc=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={qc}><ProjectTeamWorkflow project={project} sessions={[]} inline planning={false}/></QueryClientProvider>);
+ const summary=await screen.findByRole("button",{name:"Workflow: "+state+" · stage 4/4"});
+ expect(screen.queryByText("Recorded native turns: 4")).toBeNull();
+ if(state==="running")expect(screen.getByRole("button",{name:"Stop further handoffs"})).toBeEnabled();
+ fireEvent.click(summary);
+ expect(await screen.findByText("Recorded native turns: 4")).toBeVisible();
+ expect(screen.getByText("Run summary")).toBeVisible();
+ fireEvent.click(summary);
+ expect(screen.queryByText("Recorded native turns: 4")).toBeNull();
+ expect(mocks.post).not.toHaveBeenCalled();
+ view.unmount();qc.clear();
+});

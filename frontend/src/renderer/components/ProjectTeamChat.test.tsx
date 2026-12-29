@@ -192,6 +192,7 @@ it("applies only an advertised native selection after explicit confirmation, wit
 	await screen.findByText("Architect recommendation");
 	fireEvent.change(screen.getByLabelText("Mention agent"), { target: { value: "a" } });
 	fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Identify the model" } });
+	fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
 	fireEvent.click(await screen.findByRole("button", { name: "Model routing" }));
 	await screen.findByText("Suggested: native · low (simple task)");
 	expect(screen.queryByRole("option", { name: "hidden" })).toBeNull();
@@ -220,6 +221,7 @@ it("refuses routing when native settings change after the recommendation", async
 	await screen.findByText("Architect recommendation");
 	fireEvent.change(screen.getByLabelText("Mention agent"), { target: { value: "a" } });
 	fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Identify the model" } });
+	fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
 	fireEvent.click(await screen.findByRole("button", { name: "Model routing" }));
 	await screen.findByText("Suggested: native · low (simple task)");
 	changed = true;
@@ -277,7 +279,11 @@ it.each(["codex","claude","agy"] as const)("binds a dormant global identity usin
 	await waitFor(()=>expect(send).toBeEnabled());
 	expect(mocks.put).not.toHaveBeenCalled();
 	expect(mocks.post).not.toHaveBeenCalled();
+	expect(screen.queryByText(/DeepSeek ·/)).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+	fireEvent.click(screen.getByText("Provider availability"));
 	await screen.findByText(/DeepSeek ·/);
+	fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
 	fireEvent.click(send);
 	await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(2));
 	expect(mocks.put).toHaveBeenCalledTimes(1);
@@ -351,5 +357,27 @@ it("reviews an automatic multi-agent recommendation in the same group feed witho
  fireEvent.change(screen.getByLabelText("Mention agent"),{target:{value:"d"}});
  await waitFor(()=>expect(screen.getByRole("button",{name:"Send group message to AI Developer"})).toBeEnabled());
  expect(screen.queryByRole("button",{name:"Review recommended team"})).toBeNull();
+ view.unmount();client.clear();
+});
+
+it("keeps the workspace composer compact until advanced options are requested", async () => {
+ const {view,client}=setup(true);
+ await screen.findByText("Architect recommendation");
+ expect(screen.getByLabelText("Message")).toBeVisible();
+ expect(screen.getByLabelText("Mention agent")).toHaveValue("");
+ expect(screen.queryByText("Choose the agent who should receive this message.")).toBeNull();
+ expect(screen.queryByText("Provider availability")).toBeNull();
+ expect(screen.queryByRole("button",{name:"Refresh recipient status"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"Open native chat"})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"Agent activity"}));
+ expect(screen.getAllByRole("button",{name:"Open native chat"})).toHaveLength(3);
+ fireEvent.click(screen.getByRole("button",{name:"Agent activity"}));
+ fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Draft without sending"}});
+ fireEvent.click(screen.getByRole("button",{name:"Advanced"}));
+ expect(screen.getByText("Provider availability")).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"Advanced"}));
+ expect(screen.queryByText("Provider availability")).toBeNull();
+ expect(screen.getByLabelText("Message")).toHaveValue("Draft without sending");
+ expect(mocks.post).not.toHaveBeenCalled();
  view.unmount();client.clear();
 });

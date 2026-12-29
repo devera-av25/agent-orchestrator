@@ -50,7 +50,7 @@ export function recommendRecipient(draft: string, candidates: Candidate[], previ
 }
 
 export function subscriptionAccount(account: components["schemas"]["AgentAccountResponse"]): boolean {
-	return account.provider === "codex" && account.kind === "subscription" && account.loggedIn && account.signedIn && !account.problem && !account.problemKind;
+	return (account.provider === "codex" || account.provider === "claude") && account.kind === "subscription" && account.loggedIn && account.signedIn && !account.problem && !account.problemKind;
 }
 
 export function nativeSubscription(snapshot: components["schemas"]["ConversationSnapshotResponse"]): boolean {
@@ -62,8 +62,8 @@ export function nativeSubscription(snapshot: components["schemas"]["Conversation
 /** A blank native conversation cannot have a completed authentication turn.
  * Accept the daemon's exact signed-in subscription binding in that case,
  * but never override explicit provider reauthentication or API-key evidence. */
-export function subscriptionBindingAllowed(snapshot: components["schemas"]["ConversationSnapshotResponse"], bound: string | undefined, accounts: components["schemas"]["AgentAccountResponse"][]): boolean {
+export function subscriptionBindingAllowed(snapshot: components["schemas"]["ConversationSnapshotResponse"], bound: string | undefined, accounts: components["schemas"]["AgentAccountResponse"][], provider: "codex" | "claude" = "codex"): boolean {
 	const state = snapshot.account;
-	if (state?.authenticationState === "required" || state?.reauthRequiredAt || (state?.authMode && !["chatgpt", "chatgptAuthTokens"].includes(state.authMode))) return false;
-	return Boolean(bound && accounts.some(a=>a.id===bound && subscriptionAccount(a)));
+	if (state?.authenticationState === "required" || state?.reauthRequiredAt || (state?.authMode && (provider === "codex" ? !["chatgpt", "chatgptAuthTokens"].includes(state.authMode) : /api.?key|metered/i.test(state.authMode)))) return false;
+	return Boolean(bound && accounts.some(a=>a.id===bound && a.provider===provider && subscriptionAccount(a)));
 }

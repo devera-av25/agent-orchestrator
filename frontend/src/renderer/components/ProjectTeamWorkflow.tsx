@@ -19,6 +19,7 @@ export function ProjectTeamWorkflow({ project, sessions }: { project: Project; s
 	const [reviewer, setReviewer] = useState("");
 	const [goal, setGoal] = useState("");
 	const [implement, setImplement] = useState(false);
+ const [parallel, setParallel] = useState(false);
 	const [pending, setPending] = useState(false);
 	const [notice, setNotice] = useState("");
 	const [probeResult, setProbeResult] = useState<components["schemas"]["PortsTeamKnowledgeProbe"] | undefined>(undefined);
@@ -33,7 +34,7 @@ export function ProjectTeamWorkflow({ project, sessions }: { project: Project; s
 		refetchInterval: 2000,
 	});
 	const members = new Map((project.config?.teamMembers ?? []).filter((member) => !member.archived).map((member) => [member.id, member.name]));
-	const active = sessions.filter((session) => session.teamMemberId && members.has(session.teamMemberId) && !session.isTerminated && !session.hibernatedAt && session.provisionState !== "failed" && session.provisionState !== "provisioning");
+	const active = sessions.filter((session) => session.harness === "codex" && session.teamMemberId && members.has(session.teamMemberId) && !session.isTerminated && !session.hibernatedAt && session.provisionState !== "failed" && session.provisionState !== "provisioning");
 	const chosen = [architect, developer, reviewer].map((id) => active.find((session) => session.id === id)?.teamMemberId);
 	const running = status.data?.state === "running";
 	const blocked = pending || running || status.isLoading || status.isError;
@@ -51,7 +52,7 @@ export function ProjectTeamWorkflow({ project, sessions }: { project: Project; s
 	};
 	const start = async () => {
 		if (!allowed) return;
-		const body: Request = request.current ?? { id: crypto.randomUUID(), architect, developer, reviewer, goal: goal.trim(), implement };
+		const body: Request = request.current ?? { id: crypto.randomUUID(), architect, developer, reviewer, goal: goal.trim(), implement, ...(parallel ? {parallel:true} : {}) };
 		request.current = body;
 		setPending(true);
 		setNotice("");
@@ -88,7 +89,8 @@ export function ProjectTeamWorkflow({ project, sessions }: { project: Project; s
 		{picker(t("team.workflowDeveloper"), developer, setDeveloper)}
 		{picker(t("team.workflowReviewer"), reviewer, setReviewer)}
 		<label className="text-sm">{t("team.workflowGoal")}<Textarea value={goal} maxLength={2000} disabled={blocked} onChange={(event) => { setGoal(event.target.value); change(); }} /></label>
-		<label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={implement} disabled={blocked} onChange={(event) => { setImplement(event.target.checked); change(); }} />{t("team.workflowImplement")}</label>
+		<label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={parallel} disabled={blocked} onChange={event=>{ setParallel(event.target.checked);setImplement(false);change(); }} />{t("team.workflowParallel")}</label>
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={implement} disabled={blocked || parallel} onChange={(event) => { setImplement(event.target.checked); change(); }} />{t("team.workflowImplement")}</label>
 		<p className="text-sm text-muted-foreground">{t("team.workflowLimit")}</p>
 		<div className="flex flex-wrap gap-2">
 			<Button type="button" disabled={!allowed} onClick={() => void start()}>{t(request.current ? "team.workflowRetry" : "team.workflowStart")}</Button>

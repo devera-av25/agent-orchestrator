@@ -73,6 +73,20 @@ class AcceptanceTest(unittest.TestCase):
                     "turns": [{"id": "turn", "state": "completed"}]}
         self.assertFalse(next(acceptance.message_checks({"architect": snapshot}))[1])
 
+    def test_parallel_and_queue_checks(self):
+        def turn(id, start, end, requested=None):
+            return {"id": id, "state": "completed", "requestedAt": requested or start, "startedAt": start, "completedAt": end}
+        def stamp(second):
+            return f"2026-12-29T00:00:{second:02}Z"
+        run = {"parallel": True, "implement": False, "turnIds": ["a", "d", "q"]}
+        histories = {"architect": {"turns": [turn("a", stamp(1), stamp(5))]},
+                     "developer": {"turns": [turn("d", stamp(2), stamp(6)), turn("first", stamp(10), stamp(15)), turn("second", stamp(16), stamp(18), stamp(12))],
+                                   "messages": [{"role":"user","turnId":tid,"clientMessageId":"ao-team-group-"+tid,"text":marker+": question"} for tid,marker in [("first","QUEUE-TEST-001"),("second","QUEUE-TEST-002")]]},
+                     "reviewer": {"turns": [turn("q", stamp(7), stamp(8))]}}
+        self.assertTrue(all(ok for _,ok in acceptance.collaboration_checks(run,histories)))
+        histories["developer"]["turns"][2]["requestedAt"] = stamp(16)
+        self.assertFalse(dict(acceptance.collaboration_checks(run,histories))["Queue: second requested before first completed and ran after it"])
+
     def test_workforce_registry_checks(self):
         registry = {"revision": "abc", "members": [{"id": "a", "name": "AI Architect", "role": "Architecture"}]}
         self.assertTrue(all(ok for _, ok in acceptance.workforce_checks(lambda route: registry)))

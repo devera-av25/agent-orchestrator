@@ -28319,6 +28319,8 @@ components:
           type: string
         implement:
           type: boolean
+        parallel:
+          type: boolean
         reviewer:
           type: string
         stage:
@@ -28351,6 +28353,8 @@ components:
         id:
           type: string
         implement:
+          type: boolean
+        parallel:
           type: boolean
         reviewer:
           type: string

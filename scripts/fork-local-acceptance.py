@@ -157,7 +157,34 @@ def workforce_checks(request):
     yield "Workforce: stable read without mutation", registry == request("/settings/workforce")
 
 
-def verify(project, seed=False, request=call, usage=False, routing=False, workforce=False):
+def collaboration_checks(run, histories):
+    turns = [next((t for t in histories[role]["turns"] if t["id"] == tid), None)
+             for role, tid in zip(ROLES, run["turnIds"])]
+    yield "Collaboration: explicit read-only parallel run", run.get("parallel") is True and not run.get("implement")
+    yield "Collaboration: three distinct completed native turns", len(turns) == 3 and len(set(run["turnIds"])) == 3 and all(t and t["state"] == "completed" for t in turns)
+    if len(turns) == 3 and all(t and t.get("startedAt") and t.get("completedAt") for t in turns):
+        from datetime import datetime
+        parse = lambda value: datetime.fromisoformat(value.replace("Z", "+00:00"))
+        a, d, q = turns
+        yield "Collaboration: independent participants overlapped", max(parse(a["startedAt"]), parse(d["startedAt"])) < min(parse(a["completedAt"]), parse(d["completedAt"]))
+        yield "Collaboration: synthesis started after both finished", parse(q["startedAt"]) >= max(parse(a["completedAt"]), parse(d["completedAt"]))
+    else:
+        yield "Collaboration: independent participants overlapped", False
+        yield "Collaboration: synthesis started after both finished", False
+    queue = histories["developer"]
+    markers = ["QUEUE-TEST-001", "QUEUE-TEST-002"]
+    found = [[m for m in queue["messages"] if m["role"] == "user" and m["text"].startswith(marker + ":") and m.get("clientMessageId", "").startswith(("ao-team-group-", "ao-team-dm-"))] for marker in markers]
+    pair = [next((t for t in queue["turns"] if t["id"] == matches[0]["turnId"]), None) if len(matches) == 1 else None for matches in found]
+    yield "Queue: exactly one completed native turn per tagged request", all(t and t["state"] == "completed" for t in pair) and pair[0]["id"] != pair[1]["id"]
+    if all(t and t.get("startedAt") and t.get("completedAt") for t in pair):
+        from datetime import datetime
+        parse = lambda value: datetime.fromisoformat(value.replace("Z", "+00:00"))
+        yield "Queue: second requested before first completed and ran after it", parse(pair[1]["requestedAt"]) < parse(pair[0]["completedAt"]) <= parse(pair[1]["startedAt"])
+    else:
+        yield "Queue: second requested before first completed and ran after it", False
+
+
+def verify(project, seed=False, request=call, usage=False, routing=False, workforce=False, collaboration=False):
     run = request("/projects/" + quote(project, safe="") + "/team-workflow")
     if run["state"] != "completed" or len(run["turnIds"]) != 3:
         raise RuntimeError("Existing completed three-turn workflow required; do not rerun it just for this test")
@@ -196,6 +223,8 @@ def verify(project, seed=False, request=call, usage=False, routing=False, workfo
         checks += list(routing_checks(ids, histories, request))
     if workforce:
         checks += list(workforce_checks(request))
+    if collaboration:
+        checks += list(collaboration_checks(run, histories))
     for name, passed in checks:
         print(f"{'PASS' if passed else 'FAIL'}: {name}")
     total = sum(bool(passed) for _, passed in checks)
@@ -211,9 +240,10 @@ def main():
     parser.add_argument("--usage", action="store_true", help="Also verify the upstream local project usage report (no model turns)")
     parser.add_argument("--routing", action="store_true", help="Also read live model catalogs for the three ready recipients (no model turns or setting changes)")
     parser.add_argument("--workforce", action="store_true", help="Also verify the global workforce registry without mutation")
+    parser.add_argument("--collaboration", action="store_true", help="Verify a completed parallel run and two queued marker turns (no model turns)")
     args = parser.parse_args()
     try:
-        return 0 if verify(args.project, args.seed_memory, usage=args.usage, routing=args.routing, workforce=args.workforce) else 1
+        return 0 if verify(args.project, args.seed_memory, usage=args.usage, routing=args.routing, workforce=args.workforce, collaboration=args.collaboration) else 1
     except (OSError, KeyError, ValueError, RuntimeError, TypeError) as error:
         print("Acceptance stopped:", error, file=sys.stderr)
         return 2

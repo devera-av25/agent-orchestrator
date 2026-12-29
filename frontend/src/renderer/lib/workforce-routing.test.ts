@@ -22,7 +22,8 @@ describe("local workforce routing",()=>{
 		const account={provider:"codex",kind:"subscription",loggedIn:true,signedIn:true} as components["schemas"]["AgentAccountResponse"];
 		expect(subscriptionAccount(account)).toBe(true);
 		expect(subscriptionAccount({...account,kind:"api_key"})).toBe(false);
-		expect(subscriptionAccount({...account,provider:"claude"})).toBe(false);
+		expect(subscriptionAccount({...account,provider:"claude"})).toBe(true);
+        expect(subscriptionAccount({...account,provider:"claude",kind:"metered"})).toBe(false);
 		expect(subscriptionAccount({...account,problemKind:"rate_limited"})).toBe(false);
 		const snapshot={account:{authenticationState:"authenticated",authMode:"chatgpt"}} as components["schemas"]["ConversationSnapshotResponse"];
 		expect(nativeSubscription(snapshot)).toBe(true);

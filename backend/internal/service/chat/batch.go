@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 )
 
 type batchInputError struct {
@@ -147,7 +148,10 @@ func drainRun(queue []domain.QueuedTurn) int {
 		return 0
 	}
 	n := 1
-	for n < len(queue) && queue[n].ProviderSwitchJSON == "" {
+	if teamidentity.IsTeamMessage(queue[0].ClientMessageID) {
+		return n
+	}
+	for n < len(queue) && queue[n].ProviderSwitchJSON == "" && !teamidentity.IsTeamMessage(queue[n].ClientMessageID) {
 		n++
 	}
 	return n

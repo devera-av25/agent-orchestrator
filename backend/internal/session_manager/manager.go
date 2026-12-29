@@ -1521,10 +1521,20 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	if cfg.TeamMemberID != "" {
 		member, found := project.Config.TeamMember(cfg.TeamMemberID)
-		if !found || member.Archived || cfg.Kind != domain.KindWorker || cfg.Harness != domain.HarnessCodex || cfg.RequestedMode != domain.SessionModeChat || cfg.TaskPreparation != "" || project.Kind.WithDefault() == domain.ProjectKindScratch {
+		if !found || member.Archived || cfg.Kind != domain.KindWorker || !domain.TeamChatHarness(cfg.Harness) || cfg.RequestedMode != domain.SessionModeChat || cfg.TaskPreparation != "" || project.Kind.WithDefault() == domain.ProjectKindScratch {
 			return domain.SessionRecord{}, 0, 0, errors.New("invalid team identity launch")
 		}
 		cfg.AgentConfig = ports.AgentConfig{Model: member.Model, Effort: member.Effort, Permissions: domain.PermissionModeAcceptEdits}
+		if cfg.Harness == domain.HarnessClaudeCode {
+			validator, ok := m.agentAccounts.(interface {
+				ValidateTeamSubscription(context.Context, domain.AgentHarness, string) error
+			})
+			if !ok || cfg.Prompt != "" || validator.ValidateTeamSubscription(ctx, cfg.Harness, cfg.AgentAccountID) != nil {
+				return domain.SessionRecord{}, 0, 0, errors.New("Claude team launch requires an explicitly verified subscription and no opening prompt")
+			}
+			// Never transfer a Codex model ID onto another provider.
+			cfg.AgentConfig = ports.AgentConfig{DefaultModel: true, Permissions: domain.PermissionModeAcceptEdits}
+		}
 		cfg.EffortOverride = true
 		cfg.NameFromPrompt = false
 		project.Config.AgentConfig.Model, project.Config.AgentConfig.Effort, project.Config.AgentConfig.Mode = "", "", ""
@@ -9189,6 +9199,32 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 	for key, value := range endpointEnv {
 		setProtectedEnv(env, key, value, caseInsensitive)
 	}
+	// A Claude team chat must never inherit a paid gateway or API environment,
+	// including when resumed or moved. Validate the exact pinned subscription.
+	if harness == domain.HarnessClaudeCode && id != "" && m.store != nil {
+		ctx := context.Background()
+		rec, found, err := m.store.GetSession(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			member, err := teamidentity.Read(m.dataDir, rec.ProjectID, id, rec.CreatedAt)
+			if err != nil {
+				return nil, err
+			}
+			if member != "" {
+				validator, ok := m.agentAccounts.(interface {
+					ValidateTeamSessionSubscription(context.Context, domain.SessionID, domain.AgentHarness, string) error
+				})
+				if !ok || accountErr != nil || validator.ValidateTeamSessionSubscription(ctx, id, harness, accountID) != nil {
+					return nil, errors.New("Claude team session requires its exact signed-in subscription")
+				}
+				if !claudeTeamEnvSafe(env, os.Getenv) {
+					return nil, errors.New("Claude team session refuses custom endpoint or paid credential environment")
+				}
+			}
+		}
+	}
 	path, err := hookPATHForOS(m.executable, os.Getenv, projectEnv, m.dataDir, caseInsensitive)
 	if err != nil {
 		m.logger.Warn("session PATH not pinned to the daemon binary; `ao hooks` callbacks may resolve to a different ao and activity tracking will stall",
@@ -10557,4 +10593,24 @@ func (m *Manager) logRelaunchFailure(operation string, id domain.SessionID, err 
 	if errors.As(err, &relaunchErr) {
 		m.logger.Warn(operation+": relaunch failed", "sessionID", id, "step", relaunchErr.Step, "error", err)
 	}
+}
+
+// claudeTeamEnvSafe rejects credentials or alternate billing backends without logging values.
+func claudeTeamEnvSafe(env map[string]string, inherited func(string) string) bool {
+	for _, key := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"} {
+		value, present := env[key]
+		for name, candidate := range env {
+			if strings.EqualFold(name, key) && candidate != "" {
+				value, present = candidate, true
+				break
+			}
+		}
+		if !present {
+			value = inherited(key)
+		}
+		if strings.TrimSpace(value) != "" {
+			return false
+		}
+	}
+	return true
 }

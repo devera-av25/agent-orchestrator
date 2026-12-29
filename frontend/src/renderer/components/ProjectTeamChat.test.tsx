@@ -53,7 +53,7 @@ const messages = [
 	{ ...msg("a4", "a-dm", "assistant"), text: "Private reply", createdAt: "2026-01-01T00:00:03Z", sequence: 4 },
 ];
 function snapshot(id: string, changes: Partial<Snapshot> = {}): Snapshot {
-	return { sessionId: id, controller: "ready", settings: { approvalMode: "accept-edits" }, messages: id === "a" ? messages : [], ...changes } as unknown as Snapshot;
+	return { sessionId: id, controller: "ready", settings: { approvalMode: "accept-edits" }, messages: id === "a" ? messages : [], turns: [], ...changes } as unknown as Snapshot;
 }
 function setup(workspace = false) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -116,8 +116,7 @@ describe("team chat recipient and delivery", () => {
 		await screen.findByText("Architect recommendation");
 		fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Test direct message" } });
 		fireEvent.change(screen.getByLabelText("Mention agent"), { target: { value: "d" } });
-		await screen.findByText(/Conversation controller is busy/);
-		expect(screen.getByRole("button", { name: "Send group message to AI Developer" })).toBeDisabled();
+		await waitFor(()=>expect(screen.getByRole("button", { name: "Queue message to AI Developer" })).toBeEnabled());
 		fireEvent.change(screen.getByLabelText("Mention agent"), { target: { value: "q" } });
 		await screen.findByText(/Conversation response did not match/);
 		expect(screen.getByRole("button", { name: "Send group message to AI QA Engineer" })).toBeDisabled();
@@ -255,14 +254,14 @@ it("routes an unaddressed group task to the existing QA conversation, applies ad
 	view.unmount();client.clear();
 });
 
-it("binds a dormant global identity only on Send, starts one empty native chat and delivers one tagged message", async () => {
+it.each(["codex","claude"] as const)("binds a dormant global identity using %s only on Send", async (provider) => {
 	const global = {id:"a0000000-0000-4000-8000-000000000006",name:"AI Database Engineer",role:"Database Engineer"};
 	const settings={approvalMode:"accept-edits" as const,model:"native",reasoningEffort:"high"};
-	const account={authenticationState:"unknown" as const,authMode:"chatgpt"};
+	const account={authenticationState:"unknown" as const,authMode:provider==="codex"?"chatgpt":undefined};
 	mocks.get.mockImplementation(async (route,options)=>{
 		if(route==="/api/v1/settings/workforce")return {data:{revision:"v1",members:[global]}};
-		if(route==="/api/v1/agents/accounts")return {data:{accounts:[{id:"paid",provider:"codex",kind:"api_key",default:true,signedIn:true,loggedIn:true},{id:"sub",provider:"codex",kind:"subscription",default:false,signedIn:true,loggedIn:true}]}};
-		if(route==="/api/v1/agents/accounts/sessions/{sessionId}")return {data:{codex:"sub"}};
+		if(route==="/api/v1/agents/accounts")return {data:{accounts:[{id:"paid",provider:"codex",kind:"api_key",default:true,signedIn:true,loggedIn:true},{id:"sub",provider,kind:"subscription",default:false,signedIn:true,loggedIn:true}]}};
+		if(route==="/api/v1/agents/accounts/sessions/{sessionId}")return {data:{[provider]:"sub"}};
 		if(route==="/api/v1/projects/{id}")return {data:{status:"ok",project}};
 		if(route.endsWith("/conversation/models"))return {data:{selected:settings,models:[{id:"native",efforts:["low","high"]}]}};
 		if(options?.params?.path?.sessionId==="new")return {data:snapshot("new",{settings,account})};
@@ -281,8 +280,33 @@ it("binds a dormant global identity only on Send, starts one empty native chat a
 	await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(2));
 	expect(mocks.put).toHaveBeenCalledTimes(1);
 	expect(mocks.post.mock.calls[0][0]).toBe("/api/v1/orchestrators/delegate");
-	expect(mocks.post.mock.calls[0][1].body).toMatchObject({projectId:"p",teamMemberId:global.id,brief:"",accountId:"sub",agent:"codex"});
+	expect(mocks.post.mock.calls[0][1].body).toMatchObject({projectId:"p",teamMemberId:global.id,brief:"",accountId:"sub",agent:provider==="codex"?"codex":"claude-code"});
 	expect(mocks.post.mock.calls[1][1]).toMatchObject({params:{path:{sessionId:"new"}},body:{text:"Fix the database index",clientMessageId:mocks.post.mock.calls[0][1].body.clientRequestId}});
 	await waitFor(()=>expect(screen.getByLabelText("Message")).toHaveValue(""));
 	view.unmount();client.clear();
+});
+
+
+it("queues to a busy agent and sends independently to another agent", async () => {
+    mocks.get.mockImplementation(async (route,options)=>{
+        if(options?.params?.path?.sessionId==="d")return {data:snapshot("d",{controller:"busy"})};
+        return reply(route,options);
+    });
+    mocks.post.mockResolvedValueOnce({data:{state:"queued",turnId:"queued"}}).mockResolvedValueOnce({data:{state:"running",turnId:"other"}});
+    const {client,view}=setup();
+    await screen.findByText("Architect recommendation");
+    fireEvent.change(screen.getByLabelText("Mention agent"),{target:{value:"d"}});
+    fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Queued question"}});
+    const queue=await screen.findByRole("button",{name:"Queue message to AI Developer"});
+    await waitFor(()=>expect(queue).toBeEnabled());
+    fireEvent.click(queue);
+    await screen.findByText(/Message queued in the native conversation/);
+    fireEvent.change(screen.getByLabelText("Mention agent"),{target:{value:"a"}});
+    fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Independent question"}});
+    const send=screen.getByRole("button",{name:"Send group message to AI Architect"});
+    await waitFor(()=>expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(2));
+    expect(mocks.post.mock.calls.map(c=>c[1].params.path.sessionId)).toEqual(["d","a"]);
+    view.unmount();client.clear();
 });

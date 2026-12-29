@@ -259,6 +259,7 @@ type Controller struct {
 	// queuedDeliveryCheck is the Service's late-bound check for queued
 	// automated messages that no longer apply; nil when there is none.
 	queuedDeliveryCheck *queuedDeliveryCheckSlot
+	teamQueueCheck      func(context.Context, ports.ChatUserMessage) error
 	started             time.Time
 
 	conv                   ports.ChatConversation
@@ -3043,6 +3044,24 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 				preview = preview[:userRun(preview)]
 			}
 			take = len(preview)
+		}
+		// Team messages retain their own receipt and never drain under unsafe settings.
+		if teamidentity.IsTeamMessage(preview[0].ClientMessageID) {
+			preview = preview[:1]
+			take = 1
+			if c.teamQueueCheck != nil {
+				q := preview[0]
+				if err := c.teamQueueCheck(ctx, ports.ChatUserMessage{Text: q.Text, Origin: q.Origin, ClientMessageID: q.ClientMessageID}); err != nil {
+					if err := c.store.SettleTurnByID(ctx, q.TurnID, domain.TurnStateFailed, "Team recipient or subscription no longer eligible", c.now()); err != nil {
+						return err
+					}
+					continue
+				}
+			}
+			settings := c.Settings()
+			if settings.ApprovalMode != domain.PermissionModeAcceptEdits || settings.FastMode || settings.PlanMode {
+				return nil
+			}
 		}
 		if cancelled, err := c.cancelDisabledReviewTurnsInPreview(ctx, preview); err != nil {
 			return err

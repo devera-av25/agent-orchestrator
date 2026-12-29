@@ -1738,6 +1738,37 @@ func (s *Service) ValidateAccount(ctx context.Context, harness domain.AgentHarne
 	return err
 }
 
+// ValidateTeamSubscription refuses metered credentials for additional team providers.
+func (s *Service) ValidateTeamSubscription(ctx context.Context, harness domain.AgentHarness, accountID string) error {
+	if accountID == "" {
+		return ports.ErrAgentAccountUnknown
+	}
+	account, err := s.pick(ctx, harness, accountID)
+	if err != nil {
+		return err
+	}
+	if accountKind(account) != domain.AgentAccountKindSubscription {
+		return ports.ErrAgentAccountSignedOut
+	}
+	return nil
+}
+
+// ValidateTeamSessionSubscription never falls back to a newly selected default.
+func (s *Service) ValidateTeamSessionSubscription(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, override string) error {
+	provider, ok := domain.AgentAccountProviderFor(harness)
+	if !ok {
+		return ports.ErrAgentAccountProviderMismatch
+	}
+	accountID, bound, err := s.store.GetSessionAgentAccount(ctx, id, provider)
+	if err != nil {
+		return err
+	}
+	if !bound || accountID == "" || (override != "" && override != accountID) {
+		return ports.ErrAgentAccountUnknown
+	}
+	return s.ValidateTeamSubscription(ctx, harness, accountID)
+}
+
 // pick resolves an account chosen for harness. It must be of the harness's
 // provider and signed in as itself, or the agent would start signed out or as
 // someone else.

@@ -9364,6 +9364,7 @@ export interface components {
             goal: string;
             id: string;
             implement: boolean;
+            parallel?: boolean;
             reviewer: string;
             stage: number;
             state: string;
@@ -9375,6 +9376,7 @@ export interface components {
             goal: string;
             id: string;
             implement: boolean;
+            parallel?: boolean;
             reviewer: string;
         };
         CheckProviderKeyRequest: {

@@ -66,20 +66,49 @@ func TestTeamMessageNativeReceipt(t *testing.T) {
 	if len(h.conv.sentTexts()) != 1 {
 		t.Fatal("expected exactly one native provider send")
 	}
+	queued := ports.ChatUserMessage{Text: "Queued team follow-up", Origin: domain.MessageOriginHuman, ClientMessageID: teamidentity.DirectPrefix + memberID}
+	q, err := h.svc.Send(ctx, testSession, queued)
+	if err != nil || q.State != domain.TurnStateQueued {
+		t.Fatalf("busy queue: %+v %v", q, err)
+	}
+	q2, err := h.svc.Send(ctx, testSession, queued)
+	if err != nil || q2.ID != q.ID || len(h.conv.sentTexts()) != 1 {
+		t.Fatalf("queue receipt not idempotent: %+v %v", q2, err)
+	}
+	second := queued
+	second.Text = "Second queued follow-up"
+	second.ClientMessageID = teamidentity.GroupPrefix + "c1111111-1111-4111-8111-111111111111"
+	q3, err := h.svc.Send(ctx, testSession, second)
+	if err != nil || q3.State != domain.TurnStateQueued {
+		t.Fatalf("second queue: %+v %v", q3, err)
+	}
+	for i, want := range []string{queued.Text, second.Text} {
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: fmt.Sprintf("provider-turn-%d", i+1), TurnState: domain.TurnStateCompleted})
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) && len(h.conv.sentTexts()) < i+2 {
+			time.Sleep(20 * time.Millisecond)
+		}
+		sent := h.conv.sentTexts()
+		if len(sent) != i+2 || sent[i+1] != want {
+			t.Fatalf("separate FIFO provider sends: %v, wanted %q", sent, want)
+		}
+	}
 	project.Config.TeamMembers[0].Archived = true
 	if err := h.st.UpsertProject(ctx, project); err != nil {
 		t.Fatal(err)
 	}
-	msg.ClientMessageID = teamidentity.DirectPrefix + memberID
+	msg.ClientMessageID = teamidentity.DirectPrefix + "b1111111-1111-4111-8111-111111111111"
 	if _, err := h.svc.Send(ctx, testSession, msg); !errors.Is(err, chatsvc.ErrTeamMessageUnavailable) {
 		t.Fatalf("archived: %v", err)
 	}
-	if len(h.conv.sentTexts()) != 1 {
+	if len(h.conv.sentTexts()) != 3 {
 		t.Fatal("archived agent sent")
 	}
 }
 
-func TestTeamWorkflowThreeNativeTurns(t *testing.T) {
+func TestTeamWorkflowThreeNativeTurns(t *testing.T)    { teamWorkflowNativeTurns(t, false) }
+func TestTeamWorkflowParallelNativeTurns(t *testing.T) { teamWorkflowNativeTurns(t, true) }
+func teamWorkflowNativeTurns(t *testing.T, parallel bool) {
 	ctx := t.Context()
 	st := openStore(t)
 	dataDir := t.TempDir()
@@ -121,7 +150,14 @@ func TestTeamWorkflowThreeNativeTurns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	req := chatsvc.TeamWorkflowRequest{ID: "b1111111-1111-4111-8111-111111111111", Architect: ids[0], Developer: ids[1], Reviewer: ids[2], Goal: "Read-only fixture"}
+	req := chatsvc.TeamWorkflowRequest{ID: "b1111111-1111-4111-8111-111111111111", Architect: ids[0], Developer: ids[1], Reviewer: ids[2], Goal: "Read-only fixture", Parallel: parallel}
+	if parallel {
+		invalid := req
+		invalid.Implement = true
+		if _, err := svc.StartTeamWorkflow(ctx, testProject, invalid); err == nil {
+			t.Fatal("parallel edit accepted")
+		}
+	}
 	duplicate := req
 	duplicate.Reviewer = ids[0]
 	if _, err := svc.StartTeamWorkflow(ctx, testProject, duplicate); err == nil {
@@ -145,16 +181,25 @@ func TestTeamWorkflowThreeNativeTurns(t *testing.T) {
 		run, _ := svc.TeamWorkflow(ctx, testProject)
 		t.Fatalf("condition timed out; workflow: %+v", run)
 	}
+	if parallel {
+		waitFor(func() bool { return len(providers[ids[0]].sentTexts()) == 1 && len(providers[ids[1]].sentTexts()) == 1 })
+		if len(providers[ids[2]].sentTexts()) != 0 {
+			t.Fatal("premature synthesis")
+		}
+	}
 	for i, id := range ids {
 		p := providers[id]
 		waitFor(func() bool { return len(p.sentTexts()) == 1 })
 		for _, later := range ids[i+1:] {
-			if len(providers[later].sentTexts()) != 0 {
+			if len(providers[later].sentTexts()) != 0 && !(parallel && i == 0 && later == ids[1]) {
 				t.Fatal("premature handoff")
 			}
 		}
-		if i > 0 && !strings.Contains(p.sentTexts()[0], fmt.Sprintf("result-%d", i-1)) {
+		if i > 0 && !(parallel && i == 1) && !strings.Contains(p.sentTexts()[0], fmt.Sprintf("result-%d", i-1)) {
 			t.Fatalf("previous result not forwarded: %s", p.sentTexts()[0])
+		}
+		if parallel && i == 2 && !strings.Contains(p.sentTexts()[0], "result-0") {
+			t.Fatal("missing Architect result")
 		}
 		text := fmt.Sprintf("result-%d\nTEAM_HANDOFF_READY", i)
 		p.emit(ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "provider-turn-1", ProviderItemID: "assistant-1", Text: text}, ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})

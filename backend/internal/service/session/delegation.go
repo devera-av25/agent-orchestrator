@@ -151,13 +151,22 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 		if !found || member.Archived || project.Kind.WithDefault() == domain.ProjectKindScratch {
 			return DelegateTaskOutcome{}, apierr.Invalid("INVALID_TEAM_MEMBER", "Choose an active team identity in a repository project", nil)
 		}
-		if in.TaskPreparation != "" || in.RequestedAgent != "" && in.RequestedAgent != domain.HarnessCodex || in.RequestedMode != "" && in.RequestedMode != domain.SessionModeChat || in.FastMode {
-			return DelegateTaskOutcome{}, apierr.Invalid("INVALID_TEAM_LAUNCH", "Team identities require a direct Codex Chat launch without preparation or fast mode", nil)
+		if in.TaskPreparation != "" || in.RequestedAgent != "" && !domain.TeamChatHarness(in.RequestedAgent) || in.RequestedMode != "" && in.RequestedMode != domain.SessionModeChat || in.FastMode {
+			return DelegateTaskOutcome{}, apierr.Invalid("INVALID_TEAM_LAUNCH", "Team identities require a direct supported native Chat launch without preparation or fast mode", nil)
 		}
 		spawnCfg.TeamMemberID = member.ID
 		spawnCfg.Harness = domain.HarnessCodex
+		if in.RequestedAgent == domain.HarnessClaudeCode {
+			if in.AccountID == "" || strings.TrimSpace(in.Brief) != "" {
+				return DelegateTaskOutcome{}, apierr.Invalid("INVALID_TEAM_LAUNCH", "Claude team chats require an explicit subscription and empty initial brief", nil)
+			}
+			spawnCfg.Harness = domain.HarnessClaudeCode
+		}
 		spawnCfg.RequestedMode = domain.SessionModeChat
 		spawnCfg.AgentConfig = ports.AgentConfig{Model: member.Model, DefaultModel: member.Model == "", Effort: member.Effort, Permissions: domain.PermissionModeAcceptEdits}
+		if spawnCfg.Harness != domain.HarnessCodex {
+			spawnCfg.AgentConfig = ports.AgentConfig{DefaultModel: true, Permissions: domain.PermissionModeAcceptEdits}
+		}
 		spawnCfg.EffortOverride = true
 	}
 	spawnCfg.ClientRequestID = in.ClientRequestID

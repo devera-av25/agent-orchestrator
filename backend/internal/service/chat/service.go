@@ -60,6 +60,7 @@ type SessionReader interface {
 
 // Service owns the live Chat controllers.
 type Service struct {
+	teamSubscriptionCheck  func(context.Context, domain.SessionID, domain.AgentHarness) error
 	teamWorkflowMu         sync.Mutex
 	teamWorkflows          map[domain.ProjectID]*teamWorkflowExecution
 	teamWorkflowStopping   bool
@@ -1555,6 +1556,13 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.onUrgentWrite = s.notifyUrgentWrite
 	}
 	controller.queuedDeliveryCheck = &s.queuedDeliveryCheck
+	controller.teamQueueCheck = func(ctx context.Context, msg ports.ChatUserMessage) error {
+		rec, err := s.requireChatSession(ctx, controller.sessionID)
+		if err != nil || rec.Harness != controller.harness {
+			return ErrTeamMessageUnavailable
+		}
+		return s.checkTeamMessage(ctx, rec, msg)
+	}
 	var commitProviderHistory func(context.Context) error
 	if liveReconnect {
 		if err := s.store.FailReservedQueuedBatch(ctx, conversation.ID, s.now()); err != nil {

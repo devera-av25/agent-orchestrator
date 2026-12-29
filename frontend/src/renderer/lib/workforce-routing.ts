@@ -109,3 +109,40 @@ export function recommendWorkflowTeam(goal: string, candidates: Candidate[]) {
 		pick(["QA Engineer", "Code Reviewer"]),
 	] as const;
 }
+
+export function collaborationRecommended(goal: string): boolean {
+ if (!goal.trim() || /@\S/.test(goal)) return false;
+ const matches = specialties.filter(([role, pattern]) => !["Developer","Tech Lead","QA Engineer","Code Reviewer","Architect"].includes(role) && pattern.test(goal));
+ return matches.length > 1 || /\b(collaborat\w*|multiple agents|team (?:review|plan|work)|cross.functional|independent review)\b/i.test(goal)
+  || (/\b(implement|fix|refactor|design|review)\b/i.test(goal) && /\b(tests?|regression|qa|security review|acceptance criteria)\b/i.test(goal));
+}
+
+export function recommendCollaborationTeam(goal: string, candidates: Candidate[], implement = false): string[] {
+ const used = new Set<string>();
+ const pick = (roles: string[]) => {
+  for (const role of roles) {
+   const matches = candidates.filter(c => !used.has(c.member.id) &&
+    [c.member.name.toLowerCase(),c.member.role.toLowerCase()].some(name=>name===role.toLowerCase()||name===("AI "+role).toLowerCase()));
+   const candidate = matches.find(c=>c.sessionId) ?? matches[0];
+   if (candidate) {
+    used.add(candidate.member.id);
+    return candidate.sessionId ?? "member:"+candidate.member.id;
+   }
+  }
+  return "";
+ };
+ const roles = specialties.filter(([role, pattern])=>!["Developer","QA Engineer","Code Reviewer","Tech Lead","Architect"].includes(role)&&pattern.test(goal)).map(([role])=>role);
+ const team = [pick([...roles,"Architect","Tech Lead","Developer"])];
+ if (implement) team.push(pick([...roles.filter(role=>/Engineer|Developer/.test(role)),"Developer","Backend Developer","Frontend Developer"]));
+ for (const role of roles) {
+  if(team.length>=5) break;
+  const choice=pick([role]);
+  if(choice) team.push(choice);
+ }
+ if(!roles.length && !implement && collaborationRecommended(goal)) {
+  const choice=pick(["Developer","Architect","Tech Lead"]);
+  if(choice) team.push(choice);
+ }
+ team.push(pick(["QA Engineer","Code Reviewer","Architect","Tech Lead"]));
+ return team;
+}

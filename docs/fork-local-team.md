@@ -356,3 +356,51 @@ memory markers. It does not start agents or consume model turns. Repeat after
 a clean restart. If slap-rush already has conversations, use another empty
 project ID. The original AutoShorts baseline must remain the completed
 parallel workflow with the earlier tagged messages.
+
+## Milestone 5.8: one Group chat, task-sized collaboration
+
+Open a project's **Group chat** from the sidebar. The separate Team workflow tab is no
+longer needed. The default recipient is automatic; selecting a specific agent or
+typing a supported @mention still sends one native turn. A simple request uses
+the existing single-recipient path. Local keyword heuristics suggest a team for
+cross-specialty or explicitly collaborative requests; **Review recommended team**
+opens the approval plan in the same chat, without sending or initializing any agents.
+You can also request a team for a simple message with **Plan team collaboration**.
+
+Review the 2–6 participants, add/remove/replace specialists, and choose parallel
+read-only or sequential execution. Implementation requires at least three agents,
+explicit permission for participant 2, and sequential execution. No API-key fallback,
+unbounded agent spawning, automatic retries, push or merge. Existing sessions retain
+their provider and settings; account choices for new chats remain subscription-only.
+Read-only stages use Codex, while the authorized implementation stage may use a
+verified Codex, Claude Code or Antigravity subscription. The recommendation is a
+deterministic heuristic, not a model-based planner. Model overrides for existing
+individual sessions remain available in Model routing. The approval count bounds
+native turns, not the exact token consumption of those turns.
+
+**Approve and send to team** initializes only missing project-local conversations,
+resumes stopped eligible participants, and dispatches the approved run. Independent
+participants work concurrently before the final synthesis, or sequential stages
+forward their preceding result. The native receipts and responses appear directly
+in the Group chat feed. After dispatch, other agents remain available for normal
+messages; the daemon admits at most one collaboration run per project and will
+not silently queue a workflow stage behind unrelated work. Existing legacy records
+remain readable. Stopping prevents future handoffs, not the active native turns.
+
+Local acceptance on your current project, no historical fixture or unrelated
+recipient resume required:
+
+1. Type a simple read-only request; check the recommended single recipient.
+2. Type a cross-specialty request such as "Review database security and frontend
+   architecture. Recommend improvements and regression tests. Do not modify files."
+   Review the suggested team; optionally add a specialist and select it from the
+   global workforce. Keep parallel read-only checked. Approve once and wait until
+   the inline run status is completed. Check that messages stay in the Group chat.
+3. In the fork checkout run:
+   `python3 scripts/fork-local-acceptance.py slap-rush --unified --usage --workforce --provider-inventory`
+   (replace slap-rush with the current project ID). The check verifies the latest
+   collaboration's distinct project-local sessions, exact group receipts, completed
+   responses, stage ordering, provider inventory and reconciled usage without
+   sending model turns. Restart and repeat the same command to verify persistence.
+   Historic 3-agent fixture checks remain available; stopped controllers are marked
+   SKIP for live routing instead of FAIL. A skipped probe is not a passing probe.

@@ -28321,6 +28321,10 @@ components:
           type: boolean
         parallel:
           type: boolean
+        participants:
+          items:
+            type: string
+          type: array
         reviewer:
           type: string
         stage:
@@ -28356,6 +28360,10 @@ components:
           type: boolean
         parallel:
           type: boolean
+        participants:
+          items:
+            type: string
+          type: array
         reviewer:
           type: string
       required:

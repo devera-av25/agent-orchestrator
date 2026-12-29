@@ -9,8 +9,8 @@ vi.mock("../lib/api-client", async (original) => ({ ...await original<typeof imp
 
 describe("team knowledge probe", () => {
 
- it("previews and launches the recommended team on an empty project only after Start", async () => {
-  const members = ["Architect","Developer","QA Engineer","Database Engineer"].map((role,i)=>({id:"m"+i,name:"AI "+role,role}));
+ it.each([false,true])("previews and launches the recommended team only after approval (inline=%s)", async (inline) => {
+  const members = ["Architect","Developer","QA Engineer","Database Engineer","Security Engineer","Frontend Developer"].map((role,i)=>({id:"m"+i,name:"AI "+role,role}));
   const project = {id:"p2",config:{teamMembers:[]}} as components["schemas"]["Project"];
   const sessions: Record<string,unknown>[]=[];
   mocks.get.mockReset(); mocks.post.mockReset(); mocks.put.mockReset();
@@ -35,18 +35,29 @@ describe("team knowledge probe", () => {
    throw Error(route);
   });
   const qc=new QueryClient({defaultOptions:{queries:{retry:false}}});
-  const view=render(<QueryClientProvider client={qc}><ProjectTeamWorkflow project={project} sessions={[]}/></QueryClientProvider>);
-  fireEvent.change(screen.getByLabelText("Task or question"),{target:{value:"Review SQLite database"}});
-  const start=screen.getByRole("button",{name:"Start team workflow"});
+  const view=render(<QueryClientProvider client={qc}><ProjectTeamWorkflow project={project} sessions={[]} inline={inline} initialGoal={inline?"Review SQLite database security and frontend React":""}/></QueryClientProvider>);
+  if(!inline)fireEvent.change(screen.getByLabelText("Task or question"),{target:{value:"Review SQLite database"}});
+  const start=screen.getByRole("button",{name:inline?"Approve and send to team":"Start team workflow"});
   await waitFor(()=>expect(start).toBeEnabled());
-  expect(screen.getByLabelText("Architect conversation")).toHaveValue("member:m3");
-  expect(screen.getByLabelText("Developer conversation")).toHaveValue("member:m1");
-  expect(screen.getByLabelText("QA / reviewer conversation")).toHaveValue("member:m2");
+  if(inline) {
+   expect(screen.getByLabelText("Participant 1")).toHaveValue("member:m4");
+   expect(screen.getByLabelText("Participant 2")).toHaveValue("member:m3");
+   expect(screen.getByLabelText("Participant 3")).toHaveValue("member:m5");
+   expect(screen.getByLabelText("Final reviewer")).toHaveValue("member:m2");
+   fireEvent.click(screen.getByRole("button",{name:"Add specialist"}));
+   expect(start).toBeDisabled();
+   fireEvent.click(screen.getAllByRole("button",{name:"Remove"})[3]);
+   expect(start).toBeEnabled();
+  } else {
+   expect(screen.getByLabelText("Architect conversation")).toHaveValue("member:m3");
+   expect(screen.getByLabelText("Developer conversation")).toHaveValue("member:m1");
+   expect(screen.getByLabelText("QA / reviewer conversation")).toHaveValue("member:m2");
+  }
   expect(mocks.post).not.toHaveBeenCalled();expect(mocks.put).not.toHaveBeenCalled();
   fireEvent.click(start);
   await waitFor(()=>expect(mocks.post.mock.calls.filter(c=>c[0].endsWith("/team-workflow"))).toHaveLength(1));
-  expect(mocks.post.mock.calls.filter(c=>c[0].endsWith("/delegate"))).toHaveLength(3);
-  expect(mocks.post.mock.calls.at(-1)?.[1].body).toMatchObject({architect:"s0",developer:"s1",reviewer:"s2",implement:false});
+  expect(mocks.post.mock.calls.filter(c=>c[0].endsWith("/delegate"))).toHaveLength(inline?4:3);
+  expect(mocks.post.mock.calls.at(-1)?.[1].body).toMatchObject(inline?{architect:"s0",developer:"s1",reviewer:"s3",participants:["s0","s1","s2","s3"],implement:false,parallel:true}:{architect:"s0",developer:"s1",reviewer:"s2",implement:false});
   view.unmount();qc.clear();
  });
 

@@ -1,11 +1,11 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ProjectSettingsSection } from "@aoagents/product-ui";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { Button } from "./ui/button";
-import { recommendWorkflowTeam } from "../lib/workforce-routing";
+import { recommendCollaborationTeam, recommendWorkflowTeam } from "../lib/workforce-routing";
 import { useWorkforce } from "./GlobalWorkforce";
 import { defaultWorkflowAccount, initializeWorkflow, workflowAccounts, workflowSessionEligible, type WorkflowParticipant } from "../lib/team-workflow-initialization";
 import { Textarea } from "./ui/textarea";
@@ -15,20 +15,22 @@ type Session = components["schemas"]["ControllersSessionView"];
 type Request = components["schemas"]["ChatTeamWorkflowRequest"];
 type Run = components["schemas"]["ChatTeamWorkflow"];
 
-export function ProjectTeamWorkflow({ project, sessions, initialGoal = "" }: { project: Project; sessions: Session[]; initialGoal?: string }) {
+export function ProjectTeamWorkflow({ project, sessions, initialGoal = "", inline = false, planning = true, onClose, onStarted, onPending }: { project: Project; sessions: Session[]; initialGoal?: string; inline?: boolean; planning?: boolean; onClose?: () => void; onStarted?: () => void; onPending?: (pending: boolean) => void }) {
 	const { t } = useTranslation();
 	const client = useQueryClient();
 	const workforce = useWorkforce();
 	const [goal, setGoal] = useState(initialGoal);
 	const [implement, setImplement] = useState(false);
 	const [parallel, setParallel] = useState(Boolean(initialGoal));
-	const [overrides, setOverrides] = useState<(string | undefined)[]>([undefined,undefined,undefined]);
-	const [accountOverrides, setAccountOverrides] = useState<string[]>(["","",""]);
+	const [overrides, setOverrides] = useState<string[] | undefined>();
+	const [accountOverrides, setAccountOverrides] = useState<string[]>([]);
 	const roster = project.config?.teamMembers ?? [];
 	const identities = [...roster.filter(m=>!m.archived), ...(workforce.data?.members ?? []).filter(m=>!m.archived && !roster.some(r=>r.id===m.id || r.name.toLowerCase()===m.name.toLowerCase()))];
 	const active = sessions.filter(s=>workflowSessionEligible(s,project.id,true) && identities.some(m=>m.id===s.teamMemberId));
-	const recommended = recommendWorkflowTeam(goal,identities.map(member=>({member,sessionId:active.find(s=>s.teamMemberId===member.id && s.harness==="codex")?.id})));
-	const values = recommended.map((value,i)=>overrides[i] ?? value);
+	const candidates = identities.map(member=>({member,sessionId:active.find(s=>s.teamMemberId===member.id && s.harness==="codex")?.id}));
+ const recommended = inline ? recommendCollaborationTeam(initialGoal,candidates,implement) : [...recommendWorkflowTeam(goal,candidates)];
+ const values = overrides ?? recommended;
+ const task = inline ? initialGoal : goal;
 	const [architect] = values;
 	const accounts = useQuery({
 		queryKey:["team-workforce-accounts"],retry:false,
@@ -58,11 +60,22 @@ export function ProjectTeamWorkflow({ project, sessions, initialGoal = "" }: { p
 	});
 	const members = new Map(identities.map(member=>[member.id,member.name]));
 	const running = status.data?.state === "running";
+ useEffect(()=>{
+  if (!starting.current && request.current && status.data?.id===request.current.id) {
+   initialization.current=undefined;
+   request.current=undefined;
+   setOverrides(undefined);
+   setAccountOverrides([]);
+   setNotice("");
+   onStarted?.();
+  }
+ },[status.data,onStarted]);
 	const blocked = pending || running || status.isLoading || status.isError;
+ const editingBlocked = blocked || Boolean(initialization.current);
 	const chosen = participants.map(p=>p?.member.id);
-	const allowed = !blocked && !accounts.isError && chosen.every(Boolean) && new Set(chosen).size === 3 && goal.trim().length > 0;
+	const allowed = !blocked && !accounts.isError && chosen.every(Boolean) && new Set(chosen).size === chosen.length && chosen.length >= (implement ? 3 : 2) && chosen.length <= 6 && task.trim().length > 0 && new TextEncoder().encode(task.trim()).length <= 4000;
 	const change = () => { request.current = undefined; initialization.current=undefined; setNotice(""); setProbeResult(undefined); };
-	const select = (i:number,value:string) => {setOverrides(old=>old.map((v,j)=>j===i?value:v));setAccountOverrides(old=>old.map((v,j)=>j===i?"":v));change();};
+	const select = (i:number,value:string) => {setOverrides(values.map((v,j)=>j===i?value:v));setAccountOverrides(values.map((_,j)=>j===i?"":accountOverrides[j]??""));change();};
 	const probe = async () => {
 		if (!active.some(s=>s.id===architect) || blocked) return;
 		setPending(true); setNotice(""); setProbeResult(undefined);
@@ -77,6 +90,7 @@ export function ProjectTeamWorkflow({ project, sessions, initialGoal = "" }: { p
 		if (!allowed || starting.current) return;
 		starting.current=true;
 		setPending(true);
+  onPending?.(true);
 		setNotice("");
 		try {
 			if (!request.current) {
@@ -84,21 +98,23 @@ export function ProjectTeamWorkflow({ project, sessions, initialGoal = "" }: { p
 					setOverrides([...values]);
 					setAccountOverrides(participants.map(p=>p?.accountId??""));
 				}
-				initialization.current ??= {id:crypto.randomUUID(),launchIds:Array.from({length:3},()=>crypto.randomUUID()),participants:participants.filter((p):p is NonNullable<typeof p>=>Boolean(p))};
+				initialization.current ??= {id:crypto.randomUUID(),launchIds:Array.from({length:values.length},()=>crypto.randomUUID()),participants:participants.filter((p):p is NonNullable<typeof p>=>Boolean(p))};
 				const init = initialization.current;
 				const bound = await initializeWorkflow(project.id,init.participants,init.id,implement&&!parallel,p=>client.setQueryData(["project",p.id],p),init.launchIds);
-				request.current = {...bound,goal:goal.trim(),implement,...(parallel?{parallel:true}:{})};
+				request.current = {...bound,goal:task.trim(),implement,...(parallel?{parallel:true}:{})};
 			}
 			const { data, error } = await apiClient.POST("/api/v1/projects/{id}/team-workflow", { params: { path: { id: project.id } }, body:request.current });
 			if (error || !data) throw new Error(apiErrorMessage(error,t("team.workflowStartFailed")));
-			setOverrides([undefined,undefined,undefined]);
-			setAccountOverrides(["","",""]);
+			setOverrides(undefined);
+			setAccountOverrides([]);
 			request.current = undefined;
 			initialization.current = undefined;
 			await status.refetch();
+   onStarted?.();
 		} catch (error) { setNotice(error instanceof Error ? error.message : t("team.workflowStartFailed")); }
 		finally {
 			starting.current=false;
+   onPending?.(false);
 			void client.invalidateQueries({queryKey:["team-chat-sessions",project.id]});
 			setPending(false);
 		}
@@ -118,14 +134,14 @@ export function ProjectTeamWorkflow({ project, sessions, initialGoal = "" }: { p
 		const eligible=workflowAccounts(accounts.data??[],allowMixed);
 		return <div className="space-y-1">
 			<label className="flex flex-col gap-1 text-sm">{label}
-				<select className="rounded-md border bg-background p-2" value={value} disabled={blocked} onChange={event=>select(i,event.target.value)}>
+				<select className="rounded-md border bg-background p-2" value={value} disabled={editingBlocked} onChange={event=>select(i,event.target.value)}>
 					<option value="">{t("team.chooseAgent")}</option>
 					{active.filter(s=>s.harness==="codex"||allowMixed).map(s=><option key={s.id} value={s.id}>{members.get(s.teamMemberId??"")} · {s.id} · {s.harness} · {s.displayStatus}</option>)}
 					{identities.map(m=><option key={m.id} value={"member:"+m.id}>{m.name} · {t("team.workflowNewChat")}</option>)}
 				</select>
 			</label>
 			{value.startsWith("member:") ? <label className="flex flex-col gap-1 text-sm">{t("team.workflowAccount")}
-				<select className="rounded-md border bg-background p-2" value={accountOverrides[i]} disabled={blocked} onChange={event=>{setAccountOverrides(old=>old.map((v,j)=>j===i?event.target.value:v));change();}}>
+				<select className="rounded-md border bg-background p-2" value={accountOverrides[i]??""} disabled={editingBlocked} onChange={event=>{setAccountOverrides(values.map((_,j)=>j===i?event.target.value:accountOverrides[j]??""));change();}}>
 					<option value="">{t("team.autoSubscription")} · {defaultWorkflowAccount(eligible)?.provider??t("team.usageUnknown")}</option>
 					{eligible.map(a=><option key={a.id} value={a.id}>{a.provider} · {a.name||a.id}</option>)}
 				</select>
@@ -134,29 +150,37 @@ export function ProjectTeamWorkflow({ project, sessions, initialGoal = "" }: { p
 		</div>;
 	};
 	const current: Run | undefined = status.data?.state !== "idle" ? status.data : undefined;
-	return <ProjectSettingsSection title={t("team.workflowTitle")}>
-		<p className="text-sm text-muted-foreground">{t("team.workflowDescription")}</p>
-		<Button type="button" size="sm" variant="secondary" disabled={blocked} onClick={()=>{setOverrides([undefined,undefined,undefined]);setAccountOverrides(["","",""]);change();}}>{t("team.workflowRecommend")}</Button>
+	const content = <>
+  {planning ? <>
+  <p className="text-sm text-muted-foreground">{t(inline ? "team.collaborationDescription" : "team.workflowDescription")}</p>
+		<Button type="button" size="sm" variant="secondary" disabled={editingBlocked} onClick={()=>{setOverrides(undefined);setAccountOverrides([]);change();}}>{t("team.workflowRecommend")}</Button>
+  {inline ? <>
+   {values.map((_,i)=><div key={i} className="flex items-end gap-2"><div className="min-w-0 flex-1">{picker(t(i===values.length-1?"team.collaborationReviewer":i===1&&implement?"team.collaborationImplementer":"team.collaborationParticipant",{count:i+1}),i,i===1&&implement&&!parallel)}</div><Button size="sm" variant="quiet" disabled={editingBlocked||values.length<=(implement?3:2)} onClick={()=>{setOverrides(values.filter((_,j)=>j!==i));setAccountOverrides(values.map((_,j)=>accountOverrides[j]??"").filter((_,j)=>j!==i));change();}}>{t("team.collaborationRemove")}</Button></div>)}
+   <Button size="sm" variant="secondary" disabled={editingBlocked||values.length>=6} onClick={()=>{const next=[...values];next.splice(next.length-1,0,"");const nextAccounts=values.map((_,i)=>accountOverrides[i]??"");nextAccounts.splice(nextAccounts.length-1,0,"");setOverrides(next);setAccountOverrides(nextAccounts);change();}}>{t("team.collaborationAdd")}</Button>
+  </> : <>
   {picker(t("team.workflowArchitect"),0)}
+  {picker(t("team.workflowDeveloper"),1,implement && !parallel)}
+  {picker(t("team.workflowReviewer"),2)} </>}
 		<Button type="button" variant="secondary" disabled={blocked || !active.some(s=>s.id===architect)} onClick={() => void probe()}>{t("team.probe")}</Button>
 		{probeResult ? <div role="status" className="space-y-1 rounded-md border p-3 text-sm"><p>{probeResult.detail}</p><p>{t("team.probeStatus", { inventory: t(probeResult.inventoryKnown ? (probeResult.advertised ? "team.probeAdvertised" : "team.probeMissing") : "team.probeUnknown"), result: t(probeResult.callSucceeded ? "team.probePassed" : "team.probeCallFailed") })}</p>{probeResult.callSucceeded ? <p>{t("team.probeCounts", { nodes: probeResult.nodes, edges: probeResult.edges })}</p> : null}</div> : null}
-		{picker(t("team.workflowDeveloper"),1,implement && !parallel)}
-		{picker(t("team.workflowReviewer"),2)}
-		<label className="text-sm">{t("team.workflowGoal")}<Textarea value={goal} maxLength={2000} disabled={blocked} onChange={(event) => { setGoal(event.target.value); change(); }} /></label>
-		<label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={parallel} disabled={blocked} onChange={event=>{ setParallel(event.target.checked);setImplement(false);setOverrides(old=>old.map((v,i)=>i===1?undefined:v));setAccountOverrides(old=>old.map((v,i)=>i===1?"":v));change(); }} />{t("team.workflowParallel")}</label>
-        <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={implement} disabled={blocked || parallel} onChange={(event) => { setImplement(event.target.checked); if(!event.target.checked){setOverrides(old=>old.map((v,i)=>i===1?undefined:v));setAccountOverrides(old=>old.map((v,i)=>i===1?"":v));} change(); }} />{t("team.workflowImplement")}</label>
-		<p className="text-sm text-muted-foreground">{t("team.workflowLimit")}</p><p className="text-xs text-muted-foreground">{t("team.workflowMixedBoundary")}</p>
+		{!inline ? <label className="text-sm">{t("team.workflowGoal")}<Textarea value={goal} maxLength={2000} disabled={editingBlocked} onChange={(event) => { setGoal(event.target.value); change(); }} /></label> : null}
+		<label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={parallel} disabled={editingBlocked} onChange={event=>{ setParallel(event.target.checked);setImplement(false);setOverrides(undefined);setAccountOverrides([]);change(); }} />{t(inline?"team.collaborationParallel":"team.workflowParallel")}</label>
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={implement} disabled={editingBlocked || parallel} onChange={(event) => { setImplement(event.target.checked); setOverrides(undefined);setAccountOverrides([]); change(); }} />{t(inline?"team.collaborationWrite":"team.workflowImplement")}</label>
+		<p className="text-sm text-muted-foreground">{t(inline?"team.collaborationLimit":"team.workflowLimit",{count:values.length})}</p><p className="text-xs text-muted-foreground">{t("team.workflowMixedBoundary")}</p>
 		<div className="flex flex-wrap gap-2">
-			<Button type="button" disabled={!allowed} onClick={() => void start()}>{t(initialization.current ? "team.workflowRetry" : "team.workflowStart")}</Button>
-			{running ? <Button type="button" variant="secondary" disabled={pending} onClick={() => void cancel()}>{t("team.workflowStop")}</Button> : null}
+			<Button type="button" disabled={!allowed} onClick={() => void start()}>{t(initialization.current ? "team.workflowRetry" : inline ? "team.collaborationStart" : "team.workflowStart")}</Button>
+			{inline ? <Button size="sm" variant="secondary" disabled={pending||Boolean(initialization.current)} onClick={onClose}>{t("team.collaborationClose")}</Button> : null}
 		</div>
-		{pending && starting.current ? <p role="status" className="text-sm text-muted-foreground">{t("team.workflowInitializing")}</p> : null}
+		</> : null}
+  {running ? <Button type="button" variant="secondary" disabled={pending} onClick={() => void cancel()}>{t("team.workflowStop")}</Button> : null}
+  {pending && starting.current ? <p role="status" className="text-sm text-muted-foreground">{t("team.workflowInitializing")}</p> : null}
 		{current ? <div role="status" className="space-y-1 rounded-md border p-3 text-sm">
-			<div className="font-medium">{t("team.workflowStatus", { state: current.state, stage: current.stage })}</div>
+			<div className="font-medium">{t("team.workflowStatus", { state: current.state, stage: current.stage, count: current.participants?.length ?? 3 })}</div>
 			<p className="text-muted-foreground">{current.detail}</p>
 			<p className="text-muted-foreground">{t("team.workflowTurns", { count: current.turnIds.length })}</p>
-   {[current.architect,current.developer,current.reviewer].map((id,i)=>{const session=active.find(s=>s.id===id);return <div key={id} className="flex flex-wrap justify-between gap-2"><span>{members.get(session?.teamMemberId??"")??id} · {session?.harness??t("team.usageUnknown")}</span><span>{current.state==="completed"?t("team.workflowDone"):current.turnIds[i]?session?.displayStatus??t("team.workflowDispatched"):t("team.workflowWaiting")}</span></div>;})}
+   {(current.participants??[current.architect,current.developer,current.reviewer]).map((id,i)=>{const session=active.find(s=>s.id===id);return <div key={id} className="flex flex-wrap justify-between gap-2"><span>{members.get(session?.teamMemberId??"")??id} · {session?.harness??t("team.usageUnknown")}</span><span>{current.state==="completed"?t("team.workflowDone"):current.turnIds[i]?session?.displayStatus??t("team.workflowDispatched"):t("team.workflowWaiting")}</span></div>;})}
 		</div> : null}
 		{notice || status.isError || workforce.isError || accounts.isError ? <p role="alert" className="text-sm text-destructive">{notice || t(accounts.isError ? "team.subscriptionRequired" : "team.workflowLoadFailed")}</p> : null}
-	</ProjectSettingsSection>;
+	</>;
+ return inline ? <div className="space-y-2">{content}</div> : <ProjectSettingsSection title={t("team.workflowTitle")}>{content}</ProjectSettingsSection>;
 }

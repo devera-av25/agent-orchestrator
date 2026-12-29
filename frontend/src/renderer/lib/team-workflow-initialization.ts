@@ -22,7 +22,7 @@ export function workflowSessionEligible(s: Session, project: string, mixed: bool
  * account fallback, or mutation of another project's roster. */
 export async function initializeWorkflow(projectId: string, participants: WorkflowParticipant[], runId: string, mixed: boolean, onProject: (project: components["schemas"]["Project"]) => void, launchIds: string[]) {
 	const fail = (message: string): never => { throw new Error(message); };
-	if (participants.length !== 3 || new Set(participants.map(p => p.member.id)).size !== 3) fail("Choose three distinct identities.");
+	if (participants.length < 2 || participants.length > 6 || (mixed && participants.length < 3) || new Set(participants.map(p => p.member.id)).size !== participants.length || launchIds.length !== participants.length) fail("Choose two to six distinct identities (at least three for implementation).");
 	const [project, accounts, listed] = await Promise.all([
 		apiClient.GET("/api/v1/projects/{id}", {params:{path:{id:projectId}}}),
 		apiClient.GET("/api/v1/agents/accounts", {params:{query:{cached:true}}}),
@@ -97,5 +97,5 @@ export async function initializeWorkflow(projectId: string, participants: Workfl
 		if (bound.error || !actual || actual.teamMemberId !== plan.member.id || actual.harness !== teamHarnessForProvider(provider) || !workflowSessionEligible(actual,projectId,stage===1&&mixed)) throw new Error("Initialized conversation belongs to an unexpected project or identity.");
 		ids.push(id);
 	}
-	return {id:runId, architect:ids[0],developer:ids[1],reviewer:ids[2]};
+	return {id:runId, architect:ids[0],developer:ids[1],reviewer:ids[ids.length-1], ...(ids.length!==3 ? {participants:ids} : {})};
 }

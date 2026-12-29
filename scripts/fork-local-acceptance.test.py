@@ -173,9 +173,31 @@ class AcceptanceTest(unittest.TestCase):
             self.assertFalse(next(acceptance.routing_checks(ids, history, request))[1])
             history["architect"]["controller"] = "stopped"
             calls.clear()
-            self.assertFalse(next(acceptance.routing_checks(ids, history, request))[1])
+            self.assertIsNone(next(acceptance.routing_checks(ids, history, request))[1])
             self.assertEqual(calls, [])
 
+
+    def test_unified_variable_team_exact_receipts_and_project_scope(self):
+        ids = ["s1", "s2", "s3", "s4"]
+        run = {"id":"run", "participants":ids, "state":"completed", "stage":4,
+               "parallel":True, "implement":False, "turnIds":["t"+x for x in ids]}
+        sessions = [{"id":sid,"projectId":"p","teamMemberId":"m"+sid,"mode":"chat","harness":"codex"} for sid in ids]
+        def request(route):
+            if route.endswith("/team-workflow"):
+                return run
+            if route.startswith("/sessions?"):
+                return {"sessions":sessions}
+            sid = route.split("/")[2]
+            i = ids.index(sid)
+            tid = run["turnIds"][i]
+            tag = "ao-team-group-readonly-" + str(acceptance.uuid.UUID(bytes=acceptance.hashlib.sha256(f"run:{i}".encode()).digest()[:16], version=4))
+            return {"sessionId":sid,"messages":[{"role":"user","clientMessageId":tag,"turnId":tid},{"role":"assistant","turnId":tid,"text":"done"}],
+                    "turns":[{"id":tid,"state":"completed","startedAt":f"2026-01-01T00:00:0{4 if i==3 else 0}Z","completedAt":f"2026-01-01T00:00:0{5 if i==3 else 3}Z"}]}
+        self.assertTrue(all(ok for _,ok in acceptance.unified_checks("p",request)))
+        sessions[2]["projectId"]="foreign"
+        self.assertFalse(dict(acceptance.unified_checks("p",request))["Unified: distinct project-local identities"])
+        run["turnIds"][2]=run["turnIds"][1]
+        self.assertFalse(next(acceptance.unified_checks("p",request))[1])
 
 if __name__ == "__main__":
     unittest.main()

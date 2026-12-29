@@ -107,15 +107,20 @@ func TestTeamMessageNativeReceipt(t *testing.T) {
 }
 
 func TestTeamWorkflowThreeNativeTurns(t *testing.T) {
-	teamWorkflowNativeTurns(t, false, domain.HarnessCodex)
+	teamWorkflowNativeTurns(t, false, domain.HarnessCodex, 3)
 }
 func TestTeamWorkflowParallelNativeTurns(t *testing.T) {
-	teamWorkflowNativeTurns(t, true, domain.HarnessCodex)
+	teamWorkflowNativeTurns(t, true, domain.HarnessCodex, 3)
 }
 func TestTeamWorkflowMixedNativeTurns(t *testing.T) {
-	teamWorkflowNativeTurns(t, false, domain.HarnessAgy)
+	teamWorkflowNativeTurns(t, false, domain.HarnessAgy, 3)
 }
-func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domain.AgentHarness) {
+func TestTeamWorkflowFlexibleNativeTurns(t *testing.T) {
+	for _, count := range []int{2, 4, 6} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) { teamWorkflowNativeTurns(t, true, domain.HarnessCodex, count) })
+	}
+}
+func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domain.AgentHarness, count int) {
 	ctx := t.Context()
 	st := openStore(t)
 	dataDir := t.TempDir()
@@ -129,12 +134,23 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domai
 		{ID: "a2222222-2222-4222-8222-222222222222", Name: "Developer", Role: "Implement"},
 		{ID: "a3333333-3333-4333-8333-333333333333", Name: "QA", Role: "Review"},
 	}
+	for len(ids) < count {
+		i := len(ids) + 2
+		ids = append(ids, domain.SessionID(fmt.Sprintf("p1-%d", i)))
+		members = append(members, domain.TeamMember{ID: fmt.Sprintf("c%07d-1111-4111-8111-111111111111", i), Name: fmt.Sprintf("Specialist %d", i), Role: "Review"})
+	}
+	ids = ids[:count]
+	members = members[:count]
 	project.Config.TeamMembers = members
 	if err := st.UpsertProject(ctx, project); err != nil {
 		t.Fatal(err)
 	}
 	providers := make(map[domain.SessionID]*fakeConversation)
-	harnesses := map[domain.SessionID]domain.AgentHarness{ids[0]: domain.HarnessCodex, ids[1]: developerHarness, ids[2]: domain.HarnessCodex}
+	harnesses := map[domain.SessionID]domain.AgentHarness{}
+	for _, id := range ids {
+		harnesses[id] = domain.HarnessCodex
+	}
+	harnesses[ids[1]] = developerHarness
 	for i, id := range ids {
 		rec, err := st.CreateSession(ctx, domain.SessionRecord{ID: id, ProjectID: testProject, Kind: domain.KindWorker, Harness: harnesses[id], Mode: domain.SessionModeChat, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()})
 		if err != nil {
@@ -158,7 +174,10 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domai
 			t.Fatal(err)
 		}
 	}
-	req := chatsvc.TeamWorkflowRequest{ID: "b1111111-1111-4111-8111-111111111111", Architect: ids[0], Developer: ids[1], Reviewer: ids[2], Goal: "Read-only fixture", Parallel: parallel}
+	req := chatsvc.TeamWorkflowRequest{ID: "b1111111-1111-4111-8111-111111111111", Architect: ids[0], Developer: ids[1], Reviewer: ids[len(ids)-1], Goal: "Read-only fixture", Parallel: parallel}
+	if count != 3 {
+		req.Participants = ids
+	}
 	if developerHarness != domain.HarnessCodex {
 		svc.SetTeamSubscriptionCheck(func(_ context.Context, id domain.SessionID, h domain.AgentHarness) error {
 			if id != ids[1] || h != developerHarness {
@@ -180,6 +199,10 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domai
 	}
 	duplicate := req
 	duplicate.Reviewer = ids[0]
+	if count != 3 {
+		duplicate.Participants = append([]domain.SessionID(nil), ids...)
+		duplicate.Participants[count-1] = ids[0]
+	}
 	if _, err := svc.StartTeamWorkflow(ctx, testProject, duplicate); err == nil {
 		t.Fatal("same identity accepted")
 	}
@@ -202,23 +225,30 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domai
 		t.Fatalf("condition timed out; workflow: %+v", run)
 	}
 	if parallel {
-		waitFor(func() bool { return len(providers[ids[0]].sentTexts()) == 1 && len(providers[ids[1]].sentTexts()) == 1 })
-		if len(providers[ids[2]].sentTexts()) != 0 {
+		waitFor(func() bool {
+			for _, id := range ids[:count-1] {
+				if len(providers[id].sentTexts()) != 1 {
+					return false
+				}
+			}
+			return true
+		})
+		if len(providers[ids[count-1]].sentTexts()) != 0 {
 			t.Fatal("premature synthesis")
 		}
 	}
 	for i, id := range ids {
 		p := providers[id]
 		waitFor(func() bool { return len(p.sentTexts()) == 1 })
-		for _, later := range ids[i+1:] {
-			if len(providers[later].sentTexts()) != 0 && !(parallel && i == 0 && later == ids[1]) {
+		for j, later := range ids[i+1:] {
+			if len(providers[later].sentTexts()) != 0 && !(parallel && i+1+j < count-1) {
 				t.Fatal("premature handoff")
 			}
 		}
-		if i > 0 && !(parallel && i == 1) && !strings.Contains(p.sentTexts()[0], fmt.Sprintf("result-%d", i-1)) {
+		if i > 0 && !(parallel && i < count-1) && !strings.Contains(p.sentTexts()[0], fmt.Sprintf("result-%d", i-1)) {
 			t.Fatalf("previous result not forwarded: %s", p.sentTexts()[0])
 		}
-		if parallel && i == 2 && !strings.Contains(p.sentTexts()[0], "result-0") {
+		if parallel && i == count-1 && !strings.Contains(p.sentTexts()[0], "result-0") {
 			t.Fatal("missing Architect result")
 		}
 		text := fmt.Sprintf("result-%d\nTEAM_HANDOFF_READY", i)
@@ -226,7 +256,7 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domai
 	}
 	waitFor(func() bool {
 		run, err := svc.TeamWorkflow(ctx, testProject)
-		return err == nil && run.State == "completed" && len(run.TurnIDs) == 3
+		return err == nil && run.State == "completed" && len(run.TurnIDs) == count
 	})
 	for _, id := range ids {
 		if len(providers[id].sentTexts()) != 1 || providers[id].sentMessages()[0].Settings.ReadOnly != (!req.Implement || id != ids[1]) {
@@ -235,7 +265,7 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domai
 	}
 	restarted := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, DataDir: dataDir, Log: slog.New(slog.DiscardHandler)})
 	run, err := restarted.TeamWorkflow(ctx, testProject)
-	if err != nil || run.State != "completed" || len(run.TurnIDs) != 3 {
+	if err != nil || run.State != "completed" || len(run.TurnIDs) != count {
 		t.Fatalf("state after restart: %+v, %v", run, err)
 	}
 }

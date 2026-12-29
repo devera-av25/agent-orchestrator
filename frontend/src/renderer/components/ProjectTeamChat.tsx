@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useUiStore } from "../stores/ui-store";
 import { ChatLinkProvider, ChatMarkdown } from "./chat/ChatMarkdown";
 import { useWorkforce } from "./GlobalWorkforce";
-import { recommendRecipient, nativeSubscription, subscriptionAccount, subscriptionBindingAllowed, teamProviderForHarness, teamHarnessForProvider, type TeamProvider } from "../lib/workforce-routing";
+import { collaborationRecommended, recommendRecipient, nativeSubscription, subscriptionAccount, subscriptionBindingAllowed, teamProviderForHarness, teamHarnessForProvider, type TeamProvider } from "../lib/workforce-routing";
 import { safeTeamSettings, routeSettingsMatch, suggestTeamRoute } from "../lib/team-routing";
 import { useSettings } from "../hooks/useSettings";
 import { ProjectTeamRouting } from "./ProjectTeamRouting";
@@ -33,6 +33,7 @@ type Composer = {
 	notice: string;
 	lastRecipient?: string;
 	forwarding?: boolean;
+ planDraft?: string;
 	receipt?: { target: string; text: string; group: boolean; id: string; secure?: boolean; autoRoute?: boolean };
 };
 const initialComposer: Composer = { group: true, target: "", draft: "", pending: false, notice: "" };
@@ -54,12 +55,12 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	const [routing, setRouting] = useState(false);
 	const [launchAccount, setLaunchAccount] = useState("");
  const [launchProvider, setLaunchProvider] = useState<""|TeamProvider>("");
-	const [workflowDraft, setWorkflowDraft] = useState("");
- const [panel, setPanel] = useState<"workflow" | "usage" | null>(null);
+	const [panel, setPanel] = useState<"usage" | null>(null);
 	const feedRef = useRef<HTMLDivElement>(null);
 	const stickToEnd = useRef(true);
 	const composer = useTeamChatComposers((state) => state.projects.get(project.id) ?? initialComposer);
-	const { group, target: manualTarget, draft, pending, notice } = composer;
+	const { group, target: manualTarget, draft, pending, notice, planDraft } = composer;
+ const planning = planDraft !== undefined;
 	const workforce = useWorkforce(workspace);
 	const preferences = useSettings();
 	const concise = t("team.conciseInstruction");
@@ -84,7 +85,8 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	const candidates = [...members.filter(m=>!m.archived).map(member=>({member,sessionId:recent.find(s=>s.teamMemberId===member.id&&!s.isTerminated)?.id})),
 		...(workforce.data?.members ?? []).filter(member=>!member.archived&&!members.some(m=>m.id===member.id || m.name.toLowerCase()===member.name.toLowerCase())).map(member=>({member,sessionId:undefined}))];
 	const auto = workspace && group && !manualTarget;
-	const suggested = auto && !composer.forwarding ? recommendRecipient(draft,candidates,composer.lastRecipient) : undefined;
+	const collaboration = auto && !composer.forwarding && collaborationRecommended(draft);
+ const suggested = auto && !composer.forwarding && !collaboration ? recommendRecipient(draft,candidates,composer.lastRecipient) ?? (draft.trim() && !/@\S/.test(draft) ? recommendRecipient("Implement a feature",candidates) : undefined) : undefined;
 	const target = manualTarget || suggested?.sessionId || (suggested ? "member:"+suggested.member.id : "");
 	const dormant = target.startsWith("member:") ? candidates.find(c=>c.member.id===target.slice(7))?.member : undefined;
 	const launchAccounts = useQuery({
@@ -217,7 +219,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	const mentionOptions = mention ? candidates.filter(c => c.member.name.toLowerCase().startsWith(mention[1].toLowerCase())) : [];
 	const send = async () => {
 		const current = useTeamChatComposers.getState().projects.get(project.id);
-		if (blocker || mentionOptions.length || !current || current.pending || current.target !== manualTarget || current.draft !== draft || current.group !== group) return;
+		if (planning || collaboration || blocker || mentionOptions.length || !current || current.pending || current.target !== manualTarget || current.draft !== draft || current.group !== group) return;
 		const text = draft.trim();
 		const prev = current.receipt;
 		const retry = prev?.target === target && prev.text === text && prev.group === group ? prev : undefined;
@@ -295,11 +297,10 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	};
 	const chat = <>
 		<div className="flex flex-wrap items-center gap-2">
-			<Button type="button" size="sm" aria-pressed={!panel && group} variant={!panel && group ? "secondary" : "quiet"} disabled={pending} onClick={() => { setPanel(null); if (!group) { stickToEnd.current = true; update({ group: true, notice: "" }); } }}>{t("team.group")}</Button>
-			<Button type="button" size="sm" aria-pressed={!panel && !group} variant={!panel && !group ? "secondary" : "quiet"} disabled={pending} onClick={() => { setPanel(null); if (group) { stickToEnd.current = true; update({ group: false, notice: "" }); } }}>{t("team.direct")}</Button>
+			<Button type="button" size="sm" aria-pressed={!panel && group} variant={!panel && group ? "secondary" : "quiet"} disabled={pending || planning} onClick={() => { setPanel(null); if (!group) { stickToEnd.current = true; update({ group: true, notice: "" }); } }}>{t("team.group")}</Button>
+			<Button type="button" size="sm" aria-pressed={!panel && !group} variant={!panel && !group ? "secondary" : "quiet"} disabled={pending || planning} onClick={() => { setPanel(null); if (group) { stickToEnd.current = true; update({ group: false, notice: "" }); } }}>{t("team.direct")}</Button>
 			{workspace ? <>
-				<Button type="button" size="sm" aria-pressed={panel === "workflow"} variant={panel === "workflow" ? "secondary" : "quiet"} disabled={pending} onClick={() => {setWorkflowDraft("");setPanel("workflow");}}>{t("team.workflowTitle")}</Button>
-				<Button type="button" size="sm" aria-pressed={panel === "usage"} variant={panel === "usage" ? "secondary" : "quiet"} disabled={pending} onClick={() => setPanel("usage")}>{t("team.usageTitle")}</Button>
+				<Button type="button" size="sm" aria-pressed={panel === "usage"} variant={panel === "usage" ? "secondary" : "quiet"} disabled={pending || planning} onClick={() => setPanel("usage")}>{t("team.usageTitle")}</Button>
 			</> : null}
 		</div>
 		{list.isError || pages.some((page) => page.isError) ? <p role="alert" className="text-sm text-destructive">{t("team.chatLoadFailed")}</p> : null}
@@ -310,7 +311,6 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
   {list.isLoading ? <p className="text-sm text-muted-foreground">{t("team.chatLoading")}</p> : null}
 		{!panel && recent.length === 0 && !list.isLoading ? <p className="text-sm text-muted-foreground">{t("team.noChats")}</p> : null}
 
-		{workspace ? <div hidden={panel !== "workflow"} className={panel === "workflow" ? "min-h-0 flex-1 overflow-y-auto pb-3" : ""}><ProjectTeamWorkflow key={project.id+":"+workflowDraft} project={project} sessions={recent} initialGoal={workflowDraft} /></div> : null}
 		{workspace && panel === "usage" ? <div className="min-h-0 flex-1 overflow-y-auto pb-3"><ProjectTeamUsage project={project} sessions={sessions} /></div> : null}
 		<div hidden={panel !== null} ref={feedRef} onScroll={(event) => { const el = event.currentTarget; stickToEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} className={workspace ? "min-h-0 flex-1 space-y-4 overflow-y-auto py-4" : "max-h-96 space-y-3 overflow-y-auto rounded-md border p-3"}>
 			{rows.map(({ session, message }) => <div key={session.id + ":" + message.id} className="min-w-0 space-y-1 break-words">
@@ -320,7 +320,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
                     <span>{session.harness}</span>
 					{message.role === "assistant" && histories.get(session.id)?.turns?.find(turn => turn.id === message.turnId)?.model ? <span>{histories.get(session.id)?.turns?.find(turn => turn.id === message.turnId)?.model} {histories.get(session.id)?.turns?.find(turn => turn.id === message.turnId)?.reasoningEffort}</span> : null}
 					<Button size="sm" variant="quiet" type="button" onClick={() => void navigate({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: project.id, sessionId: session.id } })}>{t("team.openNamedChat", { name: memberName(session) })}</Button>
-					{group && message.role === "assistant" && !message.streaming ? <Button size="sm" variant="quiet" type="button" disabled={pending} onClick={() => { update({ draft: (memberName(session) + ":\n" + message.text).slice(0, 4000), target: "", forwarding:true, notice: t("team.forwardPrepared", { name: memberName(session) }) }); }}>{t("team.forward")}</Button> : null}
+					{group && message.role === "assistant" && !message.streaming ? <Button size="sm" variant="quiet" type="button" disabled={pending || planning} onClick={() => { update({ draft: (memberName(session) + ":\n" + message.text).slice(0, 4000), target: "", forwarding:true, notice: t("team.forwardPrepared", { name: memberName(session) }) }); }}>{t("team.forward")}</Button> : null}
 				</div>
 				{message.role === "user" && histories.get(session.id)?.turns?.find(turn=>turn.id===message.turnId)?.state==="queued" ? <div className="flex items-center gap-2"><span className="text-xs text-muted-foreground">{t("team.queued")}</span><Button size="sm" variant="quiet" disabled={pending} onClick={()=>void cancelQueued(session.id,message.turnId!)}>{t("team.queueCancel")}</Button>{canMoveEarlier(histories.get(session.id),message.turnId!)&&!message.clientMessageId?.startsWith(GROUP+"workflow-")&&!message.clientMessageId?.startsWith(GROUP+"readonly-") ? <Button size="sm" variant="quiet" disabled={pending} onClick={()=>void moveEarlier(session.id,message.turnId!)}>{t("team.queueMoveEarlier")}</Button>:null}</div>:null}
 				{workspace ? <ChatLinkProvider sessionId={session.id} onFileOpen={(path, line) => { useUiStore.getState().requestWorkspaceFileOpen(session.id, path, undefined, undefined, line); openChat(session.id); }}>
@@ -330,8 +330,12 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 			{rows.length === 0 && workspace ? <p className="text-sm text-muted-foreground">{t("team.chatNoMessages")}</p> : null}
 		</div>
 		{!panel && (sessions.length > 32 || pages.some((page) => page.data?.hasMoreBefore)) ? <p className="text-sm text-muted-foreground">{t("team.recentOnly")}</p> : null}
-		{!panel ? <>
-		{!panel && (recent.length > 0 || workspace) ? <label className="flex flex-col gap-1 text-sm">{t(group ? "team.mention" : "team.recipient")}
+		{workspace && group && !panel ? <div className="max-h-64 overflow-y-auto">
+   <ProjectTeamWorkflow key={project.id+":"+(planDraft??"")} project={project} sessions={recent} initialGoal={planDraft??""} inline planning={planning} onPending={value=>update({pending:value})} onClose={()=>update({planDraft:undefined})} onStarted={()=>update({planDraft:undefined,draft:"",receipt:undefined,notice:""})} />
+  </div>:null}
+  {!panel ? <>
+  {planning ? <p className="text-sm text-muted-foreground">{draft}</p> : <>
+  {!panel && (recent.length > 0 || workspace) ? <label className="flex flex-col gap-1 text-sm">{t(group ? "team.mention" : "team.recipient")}
 			<select className="min-w-0 rounded-md border bg-background p-2" disabled={pending} value={manualTarget} onChange={(event) => choose(event.target.value)}>
 				<option value="">{t(workspace && group ? "team.autoAgent" : "team.chooseAgent")}</option>
 				{recent.map((session) => <option key={session.id} value={session.id}>{group ? "@" : ""}{memberName(session)} · {session.harness} · {recent.filter(s => s.teamMemberId === session.teamMemberId).length > 1 ? session.id + " · " : ""}{session.id === target && snapshot ? snapshot.controller : session.displayStatus}</option>)}
@@ -366,11 +370,12 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 		</div>
 		<label className="text-sm">{t("team.message")}<Textarea placeholder={workspace ? t("team.mentionHelp") : undefined} value={draft} maxLength={4000} disabled={pending} onChange={(event) => update({ draft: event.target.value, notice: "" })} /></label>
 		{workspace && draft.trim() && !mentionOptions.length && !draft.includes(concise) && draft.trimEnd().length + concise.length + 2 <= 4000 ? <div className="flex justify-end"><Button size="sm" variant="quiet" disabled={pending} onClick={() => update({ draft: draft.trimEnd() + "\n\n" + concise, notice: "" })}>{t("team.concisePrompt")}</Button></div> : null}
-		{workspace && group && !manualTarget && draft.trim() && !composer.forwarding && !mention && !/@\S/.test(draft) ? <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={()=>{setWorkflowDraft(draft.trim());setPanel("workflow");}}>{t("team.planCollaboration")}</Button>:null}
+		{workspace && group && draft.trim() && !composer.forwarding && !mention && !/@\S/.test(draft) && !collaboration ? <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={()=>update({planDraft:draft.trim()})}>{t("team.planCollaboration")}</Button>:null}
   {mentionOptions.length ? <div className="flex flex-wrap gap-1">{mentionOptions.map((candidate) => <Button key={candidate.member.id} size="sm" variant="secondary" disabled={pending} onClick={() => { setRouting(false); update({ target: candidate.sessionId ?? "member:"+candidate.member.id, forwarding:false, draft: draft.slice(0, mention!.index).trimEnd() + " ", notice: "" }); }}>@{candidate.member.name}</Button>)}</div> : null}
 		{workspace && selected && snapshot?.controller === "ready" && !readiness.isError && !selected.isTerminated && !selected.hibernatedAt && !byID.get(selected.teamMemberId ?? "")?.archived && routing ? <div className="max-h-64 overflow-y-auto"><ProjectTeamRouting key={target} harness={selected.harness} sessionId={target} settings={snapshot.settings} draft={draft} pending={pending} setPending={value => update({ pending: value })} refresh={refresh} /></div> : null}
-		{blocker || mentionOptions.length ? <p role="status" className="text-sm text-muted-foreground">{mentionOptions.length ? t("team.chooseAgent") : blocker}</p> : null}
-		<Button type="button" disabled={Boolean(blocker) || mentionOptions.length > 0} onClick={() => void send()}>{(selected || dormant) ? t(snapshot?.controller==="busy" ? "team.queueTo" : group ? "team.sendGroupTo" : "team.sendDirectTo", { name: selected ? memberName(selected) : dormant?.name }) : t("team.send")}</Button>
+		{!collaboration && (blocker || mentionOptions.length) ? <p role="status" className="text-sm text-muted-foreground">{mentionOptions.length ? t("team.chooseAgent") : blocker}</p> : null}
+		{collaboration ? <Button type="button" disabled={pending || list.isLoading || list.isError || Boolean(workforce.isError)} onClick={()=>update({planDraft:draft.trim()})}>{t("team.collaborationReview")}</Button> : <Button type="button" disabled={Boolean(blocker) || mentionOptions.length > 0} onClick={() => void send()}>{(selected || dormant) ? t(snapshot?.controller==="busy" ? "team.queueTo" : group ? "team.sendGroupTo" : "team.sendDirectTo", { name: selected ? memberName(selected) : dormant?.name }) : t("team.send")}</Button>}
+  </>}
 		{notice ? <p role="status" className="text-sm">{notice}</p> : null}
 		</> : null}
 	</>;

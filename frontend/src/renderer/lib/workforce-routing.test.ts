@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {recommendRecipient,subscriptionAccount,nativeSubscription,subscriptionBindingAllowed,recommendWorkflowParticipants,teamProviderForHarness} from "./workforce-routing";
+import {collaborationRecommended,recommendCollaborationTeam,recommendRecipient,subscriptionAccount,nativeSubscription,subscriptionBindingAllowed,recommendWorkflowParticipants,teamProviderForHarness} from "./workforce-routing";
 import type {components} from "../../api/schema";
 const candidates = ["Architect","Developer","QA Engineer","Database Engineer","Frontend Developer","Security Engineer"].map((role,i)=>({member:{id:String(i),name:"AI "+role,role},sessionId:i<3?String(i):undefined}));
 describe("local workforce routing",()=>{
@@ -21,6 +21,14 @@ describe("local workforce routing",()=>{
 	it("recommends distinct existing participants, never invents a missing or ambiguous role",()=>{
   expect(recommendWorkflowParticipants(candidates)).toEqual({architect:"0",developer:"1",reviewer:"2"});
   expect(recommendWorkflowParticipants([...candidates,{member:{id:"duplicate",name:"Second Architect",role:"Architect"},sessionId:"duplicate"}]).architect).toBe("");
+ });
+ it("recommends task-sized collaborations without overriding explicit mentions",()=>{
+  expect(collaborationRecommended("Fix SQLite database")).toBe(false);
+  expect(collaborationRecommended("Review database security and frontend React")).toBe(true);
+  expect(collaborationRecommended("@AI Developer review database security")).toBe(false);
+  expect(recommendCollaborationTeam("Review database",candidates)).toEqual(["member:3","2"]);
+  expect(recommendCollaborationTeam("Review database security and frontend React",candidates)).toEqual(["member:5","member:3","member:4","2"]);
+  expect(recommendCollaborationTeam("Implement database fix",candidates,true)).toEqual(["member:3","1","2"]);
  });
  it("excludes API keys, metered, and unverified accounts",()=>{
 		const account={provider:"codex",kind:"subscription",loggedIn:true,signedIn:true} as components["schemas"]["AgentAccountResponse"];

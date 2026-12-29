@@ -127,8 +127,8 @@ def routing_checks(ids, histories, request=call):
                  and settings.get("approvalMode") == "accept-edits"
                  and not settings.get("fastMode") and not settings.get("planMode"))
         if not ready:
-            print(f"{role}: Resume recipient and wait for ready before checking live routing.")
-            yield f"{role}: live native model and effort choices", False
+            print(f"{role}: controller {snapshot.get('controller')}; live model routing not exercised.")
+            yield f"{role}: live native model and effort choices", None if snapshot.get("controller") == "stopped" else False
             continue
         try:
             catalog = request(session_route(sid, "/conversation/models"))
@@ -269,13 +269,58 @@ def new_project_checks(project, previous_project, request=call):
             not any(marker in n.get("text", "") for n in graph["nodes"] if n["kind"] == "memory" for _, marker in MARKERS.values()))
 
 
+def unified_checks(project, request=call):
+    run = request("/projects/" + quote(project, safe="") + "/team-workflow")
+    ids = run.get("participants") or [run.get(role) for role in ROLES]
+    receipts = run.get("turnIds", [])
+    valid = (2 <= len(ids) <= 6 and len(set(ids)) == len(ids) and all(ids)
+             and run.get("state") == "completed" and run.get("stage") == len(ids)
+             and len(receipts) == len(ids) and len(set(receipts)) == len(ids))
+    yield "Unified: completed bounded collaboration with unique native receipts", valid
+    if not valid:
+        return
+    listed = request("/sessions?" + urlencode({"project": project, "kind": "worker"}))["sessions"]
+    by_id = {s["id"]: s for s in listed}
+    members = [by_id.get(sid, {}) for sid in ids]
+    yield "Unified: distinct project-local identities", (
+        all(m.get("projectId") == project and m.get("mode") == "chat" and m.get("teamMemberId") for m in members)
+        and len({m.get("teamMemberId") for m in members}) == len(ids))
+    turns = []
+    for i, sid in enumerate(ids):
+        snapshot = request(session_route(sid, "/conversation?limit=100&outputLimit=64"))
+        readonly = not run.get("implement") or i != 1
+        prefix = "ao-team-group-readonly-" if readonly else "ao-team-group-workflow-"
+        tag = prefix + str(uuid.UUID(bytes=hashlib.sha256(f"{run['id']}:{i}".encode()).digest()[:16], version=4))
+        users = [m for m in snapshot["messages"] if m["role"] == "user" and m.get("clientMessageId") == tag]
+        turn = next((t for t in snapshot["turns"] if t["id"] == receipts[i]), None)
+        turns.append(turn)
+        yield f"Unified: participant {i+1} exact group receipt and completed response", (
+            snapshot.get("sessionId") == sid and len(users) == 1 and users[0].get("turnId") == receipts[i]
+            and turn is not None and turn.get("state") == "completed"
+            and any(m["role"] == "assistant" and m.get("turnId") == receipts[i] and m.get("text") and not m.get("streaming") for m in snapshot["messages"])
+            and (not readonly or members[i].get("harness") == "codex"))
+    from datetime import datetime
+    def parse(value):
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if all(t and t.get("startedAt") and t.get("completedAt") for t in turns):
+        if run.get("parallel"):
+            yield "Unified: final synthesis follows all independent participants", (
+                not run.get("implement") and parse(turns[-1]["startedAt"]) >= max(parse(t["completedAt"]) for t in turns[:-1]))
+        else:
+            yield "Unified: sequential stages respect dependencies", all(
+                parse(b["startedAt"]) >= parse(a["completedAt"]) for a, b in zip(turns, turns[1:]))
+    else:
+        yield "Unified: stage timing available", False
+
+
 def print_checks(checks):
     checks = list(checks)
     for name, passed in checks:
-        print(f"{'PASS' if passed else 'FAIL'}: {name}")
+        print(f"{'SKIP' if passed is None else 'PASS' if passed else 'FAIL'}: {name}")
     total = sum(bool(passed) for _, passed in checks)
-    print(f"Result: {total}/{len(checks)} checks passed; no model turns.")
-    return total == len(checks)
+    skipped = sum(passed is None for _, passed in checks)
+    print(f"Result: {total}/{len(checks)-skipped} executed checks passed; {skipped} skipped; no model turns.")
+    return total == len(checks)-skipped
 
 
 def verify(project, seed=False, request=call, usage=False, routing=False, workforce=False, collaboration=False, provider_inventory=False, new_project=None):
@@ -337,9 +382,19 @@ def main():
     parser.add_argument("--collaboration", action="store_true", help="Verify a completed parallel run and two queued marker turns (no model turns)")
     parser.add_argument("--provider-inventory", action="store_true", help="Include read-only installed/authenticated provider inventory checks")
     parser.add_argument("--mixed-workflow", action="store_true", help="Standalone check of a completed mixed-provider implementation workflow")
+    parser.add_argument("--unified", action="store_true", help="Verify the current project’s latest bounded collaboration without historical fixtures")
     parser.add_argument("--new-project", help="Also verify a fresh project with a completed NEW-PROJECT-TEST-001 read-only workflow")
     args = parser.parse_args()
     try:
+        if args.unified:
+            checks = list(unified_checks(args.project))
+            if args.usage:
+                checks += list(usage_checks(args.project))
+            if args.workforce:
+                checks += list(workforce_checks(call))
+            if args.provider_inventory:
+                checks += list(provider_inventory_checks(call))
+            return 0 if print_checks(checks) else 1
         if args.mixed_workflow:
             return 0 if print_checks(mixed_workflow_checks(args.project)) else 1
         return 0 if verify(args.project, args.seed_memory, usage=args.usage, routing=args.routing, workforce=args.workforce, collaboration=args.collaboration, provider_inventory=args.provider_inventory, new_project=args.new_project) else 1

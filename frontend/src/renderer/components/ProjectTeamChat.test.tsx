@@ -32,7 +32,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 	useNavigate: () => mocks.navigate,
 }));
 vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: { harnessDefaults: { codex: { disabledModels: ["hidden"] } } } }) }));
-vi.mock("./ProjectTeamWorkflow", () => ({ ProjectTeamWorkflow: () => null }));
+vi.mock("./ProjectTeamWorkflow", () => ({ ProjectTeamWorkflow: ({planning,initialGoal,onClose}: {planning?:boolean;initialGoal?:string;onClose?:()=>void}) => planning ? <div><p>{initialGoal}</p><button onClick={onClose}>Back to message</button></div> : null }));
 vi.mock("./chat/ChatMarkdown", () => ({ ChatLinkProvider: ({ children }: { children: React.ReactNode }) => children, ChatMarkdown: ({ text }: { text: string }) => <p>{text}</p> }));
 
 type Session = components["schemas"]["ControllersSessionView"];
@@ -332,5 +332,24 @@ it("reorders only adjacent group queue entries and cancels by native receipt", a
  await waitFor(()=>expect(screen.getAllByRole("button",{name:"Cancel queued message"})[0]).toBeEnabled());
  fireEvent.click(screen.getAllByRole("button",{name:"Cancel queued message"})[0]);
  await waitFor(()=>expect(mocks.post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/cancel",{params:{path:{sessionId:"d",turnId:"one"}}}));
+ view.unmount();client.clear();
+});
+
+it("reviews an automatic multi-agent recommendation in the same group feed without delivering any turns",async()=>{
+ mocks.get.mockImplementation(async(route,options)=>route.endsWith("/workforce")?{data:{members,revision:"r"}}:reply(route,options));
+ const {view,client}=setup(true);
+ await screen.findByText("Architect recommendation");
+ expect(screen.queryByRole("button",{name:"Team workflow"})).toBeNull();
+ fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Review database security and frontend React"}});
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Review recommended team"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"Review recommended team"}));
+ expect(screen.getByText("Architect recommendation")).toBeVisible();
+ expect(screen.queryByLabelText("Message")).toBeNull();
+ expect(mocks.post).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"Back to message"}));
+ expect(screen.getByLabelText("Message")).toHaveValue("Review database security and frontend React");
+ fireEvent.change(screen.getByLabelText("Mention agent"),{target:{value:"d"}});
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Send group message to AI Developer"})).toBeEnabled());
+ expect(screen.queryByRole("button",{name:"Review recommended team"})).toBeNull();
  view.unmount();client.clear();
 });

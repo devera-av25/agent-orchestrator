@@ -22,15 +22,16 @@ describe("team chat projection", () => {
 	});
 });
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), navigate: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), navigate: vi.fn() }));
 vi.mock("../lib/api-client", async (original) => ({
 	...await original<typeof import("../lib/api-client")>(),
-	apiClient: { GET: mocks.get, POST: mocks.post },
+	apiClient: { GET: mocks.get, POST: mocks.post, PATCH: mocks.patch },
 }));
 vi.mock("@tanstack/react-router", async (original) => ({
 	...await original<typeof import("@tanstack/react-router")>(),
 	useNavigate: () => mocks.navigate,
 }));
+vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: { harnessDefaults: { codex: { disabledModels: ["hidden"] } } } }) }));
 vi.mock("./ProjectTeamWorkflow", () => ({ ProjectTeamWorkflow: () => null }));
 vi.mock("./chat/ChatMarkdown", () => ({ ChatLinkProvider: ({ children }: { children: React.ReactNode }) => children, ChatMarkdown: ({ text }: { text: string }) => <p>{text}</p> }));
 
@@ -70,6 +71,7 @@ beforeEach(() => {
 	mocks.get.mockReset().mockImplementation(async (route, options) => reply(route, options));
 	mocks.post.mockReset().mockResolvedValue({ data: { id: "turn" } });
 	mocks.navigate.mockReset();
+	mocks.patch.mockReset();
 });
 
 describe("team chat recipient and delivery", () => {
@@ -171,5 +173,60 @@ it("resumes only the selected stopped recipient without a send and preserves its
 	expect(screen.getByLabelText("Message")).toHaveValue("Review this ");
 	expect(mocks.post).toHaveBeenCalledTimes(1);
 	expect(mocks.post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/resume-agent", { params: { path: { sessionId: "q" } } });
+	view.unmount(); client.clear();
+});
+
+it("applies only an advertised native selection after explicit confirmation, without sending", async () => {
+	let settings = { approvalMode: "accept-edits" as const, model: "native", reasoningEffort: "high" };
+	const models = ["native", "hidden"].map((id) => ({ id, displayName: id, default: id === "native", efforts: ["low", "high"] }));
+	mocks.get.mockImplementation(async (route, options) => {
+		if (route.endsWith("/models")) return { data: { models, selected: settings } };
+		if (options.params.path?.sessionId === "a") return { data: snapshot("a", { settings }) };
+		return reply(route, options);
+	});
+	mocks.patch.mockImplementation(async (_route, options) => {
+		settings = { ...settings, ...options.body };
+		return { data: settings };
+	});
+	const { view, client } = setup(true);
+	await screen.findByText("Architect recommendation");
+	fireEvent.change(screen.getByLabelText("Mention agent"), { target: { value: "a" } });
+	fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Identify the model" } });
+	fireEvent.click(await screen.findByRole("button", { name: "Model routing" }));
+	await screen.findByText("Suggested: native · low (simple task)");
+	expect(screen.queryByRole("option", { name: "hidden" })).toBeNull();
+	expect(mocks.patch).not.toHaveBeenCalled();
+	fireEvent.click(screen.getByRole("button", { name: "Apply settings (no model turn)" }));
+	await screen.findByText("Native settings applied. No model turn sent.");
+	expect(mocks.patch).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/settings", {
+		params: { path: { sessionId: "a" } },
+		body: { model: "native", reasoningEffort: "low", autoCompactWindow: undefined, fastMode: false, planMode: false },
+	});
+	expect(mocks.post).not.toHaveBeenCalled();
+	await waitFor(() => expect(screen.getByText("Current: native · low")).toBeTruthy());
+	expect(screen.getByLabelText("Message")).toHaveValue("Identify the model");
+	view.unmount(); client.clear();
+});
+
+it("refuses routing when native settings change after the recommendation", async () => {
+	const settings = { approvalMode: "accept-edits" as const, model: "native", reasoningEffort: "high" };
+	let changed = false;
+	mocks.get.mockImplementation(async (route, options) => {
+		if (route.endsWith("/models")) return { data: { models: [{ id: "native", displayName: "native", default: true, efforts: ["low", "high"] }], selected: settings } };
+		if (options.params.path?.sessionId === "a") return { data: snapshot("a", { settings: changed && options.params.query?.limit === 1 ? { ...settings, approvalMode: "auto" } : settings }) };
+		return reply(route, options);
+	});
+	const { view, client } = setup(true);
+	await screen.findByText("Architect recommendation");
+	fireEvent.change(screen.getByLabelText("Mention agent"), { target: { value: "a" } });
+	fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Identify the model" } });
+	fireEvent.click(await screen.findByRole("button", { name: "Model routing" }));
+	await screen.findByText("Suggested: native · low (simple task)");
+	changed = true;
+	fireEvent.click(screen.getByRole("button", { name: "Apply settings (no model turn)" }));
+	await screen.findByText("Conversation or model choices changed. Refresh and review before applying again.");
+	expect(mocks.patch).not.toHaveBeenCalled();
+	expect(mocks.post).not.toHaveBeenCalled();
+	expect(screen.getByLabelText("Message")).toHaveValue("Identify the model");
 	view.unmount(); client.clear();
 });

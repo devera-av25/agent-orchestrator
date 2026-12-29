@@ -76,7 +76,7 @@ export function ProjectTeamWorkflow({ project, sessions }: { project: Project; s
 	const picker = (label: string, value: string, set: (id: string) => void) => <label className="flex flex-col gap-1 text-sm">{label}
 		<select className="rounded-md border bg-background p-2" value={value} disabled={blocked} onChange={(event) => { set(event.target.value); change(); }}>
 			<option value="">{t("team.chooseAgent")}</option>
-			{active.map((session) => <option key={session.id} value={session.id}>{members.get(session.teamMemberId ?? "")} · {session.displayName || session.id} · {session.displayStatus}</option>)}
+			{active.map((session) => <option key={session.id} value={session.id}>{members.get(session.teamMemberId ?? "")} · {active.filter(s => s.teamMemberId === session.teamMemberId).length > 1 ? session.id + " · " : ""}{session.displayStatus}</option>)}
 		</select>
 	</label>;
 	const current: Run | undefined = status.data?.state !== "idle" ? status.data : undefined;

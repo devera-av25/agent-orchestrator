@@ -117,7 +117,37 @@ def usage_checks(project, request=call):
     yield "Usage: recorded project and conversation totals reconcile", valid_rows and valid_sessions and sum(row[key] for row in rows for key in counts[:4]) == sum(row["tokens"] for row in sessions)
 
 
-def verify(project, seed=False, request=call, usage=False):
+def routing_checks(ids, histories, request=call):
+    for role, sid in ids.items():
+        snapshot = histories[role]
+        settings = snapshot.get("settings", {})
+        ready = (snapshot.get("controller") == "ready"
+                 and settings.get("approvalMode") == "accept-edits"
+                 and not settings.get("fastMode") and not settings.get("planMode"))
+        if not ready:
+            print(f"{role}: Resume recipient and wait for ready before checking live routing.")
+            yield f"{role}: live native model and effort choices", False
+            continue
+        try:
+            catalog = request(session_route(sid, "/conversation/models"))
+            models = catalog["models"]
+            selected = catalog["selected"]
+            keys = ("model", "reasoningEffort", "approvalMode", "autoCompactWindow")
+            same = all((selected.get(k) or "") == (settings.get(k) or "") for k in keys)
+            same = same and not selected.get("fastMode") and not selected.get("planMode")
+            usable = [m for m in models if m.get("id") and m["id"] != "default"
+                      and m.get("efforts") and all(isinstance(e, str) and e for e in m["efforts"])]
+            current = settings.get("model")
+            eligible = any(m["id"] == current if current and current != "default" else m.get("default") for m in usable)
+            if usable:
+                print(f"{role}: {len(usable)} advertised models with reasoning choices; current: {current or 'provider default'}")
+            yield f"{role}: live native model and effort choices", bool(same and eligible)
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
+            print(f"{role}: catalog unavailable ({error})")
+            yield f"{role}: live native model and effort choices", False
+
+
+def verify(project, seed=False, request=call, usage=False, routing=False):
     run = request("/projects/" + quote(project, safe="") + "/team-workflow")
     if run["state"] != "completed" or len(run["turnIds"]) != 3:
         raise RuntimeError("Existing completed three-turn workflow required; do not rerun it just for this test")
@@ -152,6 +182,8 @@ def verify(project, seed=False, request=call, usage=False):
     checks += list(message_checks(histories)) + list(memory_checks(graphs))
     if usage:
         checks += list(usage_checks(project, request))
+    if routing:
+        checks += list(routing_checks(ids, histories, request))
     for name, passed in checks:
         print(f"{'PASS' if passed else 'FAIL'}: {name}")
     total = sum(bool(passed) for _, passed in checks)
@@ -165,9 +197,10 @@ def main():
     parser.add_argument("--seed-memory", action="store_true",
                         help="Append harmless test markers to the Architect's three local notes")
     parser.add_argument("--usage", action="store_true", help="Also verify the upstream local project usage report (no model turns)")
+    parser.add_argument("--routing", action="store_true", help="Also read live model catalogs for the three ready recipients (no model turns or setting changes)")
     args = parser.parse_args()
     try:
-        return 0 if verify(args.project, args.seed_memory, usage=args.usage) else 1
+        return 0 if verify(args.project, args.seed_memory, usage=args.usage, routing=args.routing) else 1
     except (OSError, KeyError, ValueError, RuntimeError, TypeError) as error:
         print("Acceptance stopped:", error, file=sys.stderr)
         return 2

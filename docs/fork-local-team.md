@@ -116,3 +116,79 @@ Token usage uses the upstream read-only local usage report for the current proje
 
    Expected 20/20: the original 17 checks plus three read-only usage-report shape, project scope and reconciliation checks. The script uses UTC buckets, so its total can differ from the desktop's local-time window. Empty reports pass the structural checks but print that collection is unproven. Do not reseed or repeat already completed tagged messages. No model turns or Git writes.
 6. Completely quit/relaunch once; verify the sidebar route, existing group/DM history and memory, then rerun the same command. Report both outputs and one screenshot each of Group chat and Token usage. Model recall and actual subscription quota values are separate checks, not proven by this report.
+
+## Milestones 5.1–5.2: model routing and token optimization
+
+The project Team workspace keeps one selected tab at a time, short agent names
+(with session IDs when necessary), and the addressed recipient beside the composer.
+The stopped state points to **Resume recipient**. Existing messages and memory
+stay in the native conversations and permanent profile. Group and direct messages
+continue using the same native delivery receipts. No additional group broadcast
+is introduced.
+
+For a ready recipient, open **Model routing** beside the composer. The live
+Codex conversation supplies model IDs and reasoning efforts; disabled models in
+device settings are excluded. No model is assumed cheaper from its name. The
+local rules recommend low effort for short, simple requests, medium for
+uncertain requests, and high for implementation, review or higher-risk work
+when that effort is advertised. The optional simple-task model is a user's
+explicit choice, not an automatic switch to another provider. Unknown catalogs
+or unsupported choices do not produce a recommendation. Manual selection is
+available for any offered combination. Recommendations are heuristic, not
+guarantees of output quality.
+
+**Apply settings (no model turn)** changes the selected native conversation's
+saved model/effort for subsequent turns. It does not send a prompt or change
+credentials. Fresh readiness and settings are checked before the update. The
+native settings API is separate from message send, so there is no atomic
+per-message override: review the settings after applying and avoid concurrent
+native-chat changes. The workflow continues to use each of its three native
+sessions' saved settings; it does not auto-apply recommendations or spawn
+additional agents. **Request concise reply** explicitly appends a visible
+instruction to the draft. It never alters existing messages or memory.
+No automatic compaction, summarization, quota consumption predictions, token
+budget enforcement or measured savings are claimed.
+
+Token usage now displays project-level uncached input, cache reads, cache
+writes, output, cache-hit share and estimated cache savings using the same
+ledger as the global Spend screen. Agent rows display share of total project
+tokens. The provider ledger supplies agent/session totals, not their individual
+input/cache/output or per-turn usage. Native turn model/effort is displayed
+when the saved turn reports it. Account limits remain separate from token
+counts and estimated API cost.
+
+### Consolidated acceptance for 5.1–5.2
+
+Use the same project and existing tagged messages. Quit and relaunch the
+permanent fork profile; in Team workspace verify group/DM history, workflow
+3/3, one active tab, short agent choices, and the recipient near the composer.
+For each of Architect, Developer and QA, select the existing conversation and
+click Resume recipient if stopped; wait for Ready. This does not send a prompt.
+
+1. Select Architect (or Developer) and type `Identify the current model`.
+   Expand Model routing; confirm the suggested model and supported low effort
+   if available. Change the draft to `Review the architecture for data loss
+   risks`; confirm a higher supported effort is recommended. The optional
+   model for simple tasks is only offered from the native list. Switch to
+   Manual, inspect model and effort choices, then return to Recommend.
+2. If you want to validate native settings persistence, optionally click Apply
+   settings once and verify the Current line and the agent's native model
+   picker match. Restore the original model and effort manually if desired.
+   Do not click Send; clear the draft. Check a stopped recipient cannot apply
+   settings. Existing permissions and history must remain unchanged.
+3. Type another draft and click Request concise reply; verify the instruction
+   appears in the draft, then clear without sending. Open Token usage and
+   compare totals, cache breakdown and estimates with Detailed usage for the
+   same date range.
+4. In a second Terminal tab run one command:
+   ```bash
+   python3 scripts/fork-local-acceptance.py autoshorts --usage --routing
+   ```
+   Expected 23/23 (the previous 20 plus three live catalog/settings checks).
+   If a catalog check fails because a recipient is stopped, resume it and
+   rerun the same command. These checks only read the native model catalogs;
+   they do not send model turns, change settings, or prove that model
+   recommendations improve real-world token usage.
+5. Quit/relaunch and repeat after resuming existing recipients; verify saved
+   model settings (if applied) and history remain. No repeat of tagged turns,
+   memory seeding, or new projects is required.

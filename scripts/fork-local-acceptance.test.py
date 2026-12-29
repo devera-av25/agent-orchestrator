@@ -85,6 +85,25 @@ class AcceptanceTest(unittest.TestCase):
             report["sessions"][0]["tokens"] = 34
             self.assertFalse(dict(acceptance.usage_checks("p", lambda route: report))["Usage: recorded project and conversation totals reconcile"])
 
+    def test_routing_readiness_catalog_and_settings_match(self):
+        ids = {"architect": "a"}
+        settings = {"model": "native", "reasoningEffort": "low", "approvalMode": "accept-edits"}
+        history = {"architect": {"controller": "ready", "settings": settings}}
+        catalog = {"models": [{"id": "native", "efforts": ["low", "high"]}], "selected": dict(settings)}
+        calls = []
+        def request(route):
+            calls.append(route)
+            return catalog
+        with redirect_stdout(io.StringIO()):
+            self.assertTrue(next(acceptance.routing_checks(ids, history, request))[1])
+            self.assertEqual(calls, ["/sessions/a/conversation/models"])
+            catalog["selected"]["reasoningEffort"] = "high"
+            self.assertFalse(next(acceptance.routing_checks(ids, history, request))[1])
+            history["architect"]["controller"] = "stopped"
+            calls.clear()
+            self.assertFalse(next(acceptance.routing_checks(ids, history, request))[1])
+            self.assertEqual(calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

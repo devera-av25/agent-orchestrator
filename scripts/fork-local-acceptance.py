@@ -234,6 +234,41 @@ def provider_inventory_checks(request=call):
     yield "Provider inventory: distinct linked account IDs", len({a["id"] for a in accounts}) == len(accounts)
 
 
+def new_project_checks(project, previous_project, request=call):
+    run = request("/projects/" + quote(project, safe="") + "/team-workflow")
+    sessions = request("/sessions?" + urlencode({"project": project, "kind": "worker"}))["sessions"]
+    previous = request("/sessions?" + urlencode({"project": previous_project, "kind": "worker"}))["sessions"]
+    registry = request("/settings/workforce")["members"]
+    global_ids = {m["id"] for m in registry if not m.get("archived")}
+    ids = [run.get(role) for role in ROLES]
+    bound = [next((s for s in sessions if s["id"] == sid), {}) for sid in ids]
+    yield "New project: three distinct project-local workforce conversations", (
+        len(set(ids)) == 3 and all(s.get("projectId") == project and s.get("mode") == "chat" and
+        s.get("teamMemberId") in global_ids and s.get("harness") == "codex" for s in bound) and
+        len({s.get("teamMemberId") for s in bound}) == 3 and not set(ids).intersection(s["id"] for s in previous))
+    turns = run.get("turnIds", [])
+    yield "New project: marked completed read-only workflow", (
+        run.get("state") == "completed" and not run.get("implement") and
+        "NEW-PROJECT-TEST-001" in run.get("goal", "") and len(turns) == len(set(turns)) == 3)
+    for i, role in enumerate(ROLES):
+        if not bound[i] or len(turns) != 3 or not run.get("id"):
+            yield f"New project: {role} exact native receipt and scoped roster", False
+            continue
+        sid = ids[i]
+        snapshot = request(session_route(sid, "/conversation?limit=100&outputLimit=64"))
+        graph = request(session_route(sid, "/team-knowledge"))
+        tag = "ao-team-group-readonly-" + str(uuid.UUID(bytes=hashlib.sha256(f"{run['id']}:{i}".encode()).digest()[:16], version=4))
+        messages = [m for m in snapshot["messages"] if m["role"] == "user"]
+        roster = {s.get("teamMemberId") for s in bound}
+        yield f"New project: {role} exact native receipt and scoped roster", (
+            snapshot.get("sessionId") == sid and len(messages) == 1 and
+            messages[0].get("clientMessageId") == tag and messages[0].get("turnId") == turns[i] and
+            any(t["id"] == turns[i] and t["state"] == "completed" for t in snapshot["turns"]) and
+            any(m["role"] == "assistant" and m.get("turnId") == turns[i] and m.get("text") for m in snapshot["messages"]) and
+            roster.issubset({n["id"] for n in graph["nodes"] if n["kind"] == "agent"}) and
+            not any(marker in n.get("text", "") for n in graph["nodes"] if n["kind"] == "memory" for _, marker in MARKERS.values()))
+
+
 def print_checks(checks):
     checks = list(checks)
     for name, passed in checks:
@@ -243,7 +278,7 @@ def print_checks(checks):
     return total == len(checks)
 
 
-def verify(project, seed=False, request=call, usage=False, routing=False, workforce=False, collaboration=False, provider_inventory=False):
+def verify(project, seed=False, request=call, usage=False, routing=False, workforce=False, collaboration=False, provider_inventory=False, new_project=None):
     run = request("/projects/" + quote(project, safe="") + "/team-workflow")
     if run["state"] != "completed" or len(run["turnIds"]) != 3:
         raise RuntimeError("Existing completed three-turn workflow required; do not rerun it just for this test")
@@ -286,6 +321,8 @@ def verify(project, seed=False, request=call, usage=False, routing=False, workfo
         checks += list(collaboration_checks(run, histories))
     if provider_inventory:
         checks += list(provider_inventory_checks(request))
+    if new_project:
+        checks += list(new_project_checks(new_project, project, request))
     return print_checks(checks)
 
 
@@ -300,11 +337,12 @@ def main():
     parser.add_argument("--collaboration", action="store_true", help="Verify a completed parallel run and two queued marker turns (no model turns)")
     parser.add_argument("--provider-inventory", action="store_true", help="Include read-only installed/authenticated provider inventory checks")
     parser.add_argument("--mixed-workflow", action="store_true", help="Standalone check of a completed mixed-provider implementation workflow")
+    parser.add_argument("--new-project", help="Also verify a fresh project with a completed NEW-PROJECT-TEST-001 read-only workflow")
     args = parser.parse_args()
     try:
         if args.mixed_workflow:
             return 0 if print_checks(mixed_workflow_checks(args.project)) else 1
-        return 0 if verify(args.project, args.seed_memory, usage=args.usage, routing=args.routing, workforce=args.workforce, collaboration=args.collaboration, provider_inventory=args.provider_inventory) else 1
+        return 0 if verify(args.project, args.seed_memory, usage=args.usage, routing=args.routing, workforce=args.workforce, collaboration=args.collaboration, provider_inventory=args.provider_inventory, new_project=args.new_project) else 1
     except (OSError, KeyError, ValueError, RuntimeError, TypeError) as error:
         print("Acceptance stopped:", error, file=sys.stderr)
         return 2

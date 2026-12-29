@@ -84,3 +84,28 @@ export function recommendWorkflowParticipants(candidates: Candidate[]) {
  };
  return {architect: pick(/architect/i), developer: pick(/developer|software engineer/i), reviewer: pick(/qa|quality assurance|reviewer/i)};
 }
+
+/** Stage roles are flexible; keep the existing bounded three-turn protocol. */
+export function recommendWorkflowTeam(goal: string, candidates: Candidate[]) {
+	const used = new Set<string>();
+	const pick = (roles: string[]) => {
+		for (const role of roles) {
+			const matches = candidates.filter(c => !used.has(c.member.id) &&
+				(c.member.name.toLowerCase() === ("AI " + role).toLowerCase() ||
+				c.member.name.toLowerCase() === role.toLowerCase() ||
+				c.member.role.toLowerCase() === role.toLowerCase()));
+			if (!matches.length) continue;
+			const candidate = matches.find(c => c.sessionId) ?? matches[0];
+			used.add(candidate.member.id);
+			return candidate.sessionId ?? "member:" + candidate.member.id;
+		}
+		return "";
+	};
+	const specialist = specialties.filter(([role, pattern]) =>
+		!["Architect", "Developer", "Tech Lead", "QA Engineer", "Code Reviewer"].includes(role) && pattern.test(goal)).map(([role]) => role);
+	return [
+		pick([...specialist.filter(role => /Designer|Researcher/.test(role)), ...specialist, "Architect", "Tech Lead"]),
+		pick([...specialist.filter(role => /Engineer|Developer/.test(role)), "Developer", "Backend Developer", "Frontend Developer"]),
+		pick(["QA Engineer", "Code Reviewer"]),
+	] as const;
+}

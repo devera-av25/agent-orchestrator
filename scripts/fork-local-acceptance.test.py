@@ -115,6 +115,30 @@ class AcceptanceTest(unittest.TestCase):
         self.assertFalse(dict(acceptance.mixed_workflow_checks("p", request))["Mixed workflow: tagged native turns and ordered handoffs"])
 
 
+    def test_new_project_receipts_and_isolation(self):
+        import hashlib
+        import uuid
+        ids = ["a", "d", "q"]
+        run = dict(zip(acceptance.ROLES, ids), id="test", state="completed",
+                   goal="NEW-PROJECT-TEST-001: review database", turnIds=ids)
+        sessions = [{"id": sid, "projectId": "new", "mode": "chat", "teamMemberId": sid,
+                     "harness": "codex"} for sid in ids]
+        graphs = [{"id": sid, "kind": "agent"} for sid in ids]
+        def request(route):
+            if route.endswith("/team-workflow"): return run
+            if route.startswith("/sessions?"): return {"sessions": sessions if "project=new" in route else [{"id": "old"}]}
+            if route == "/settings/workforce": return {"members": [{"id": sid} for sid in ids]}
+            if route.endswith("/team-knowledge"): return {"nodes": graphs}
+            sid = route.split("/")[2]
+            tag = "ao-team-group-readonly-" + str(uuid.UUID(bytes=hashlib.sha256(f"test:{ids.index(sid)}".encode()).digest()[:16], version=4))
+            return {"sessionId": sid, "messages": [{"role":"user","clientMessageId":tag,"turnId":sid},
+                    {"role":"assistant","turnId":sid,"text":"result"}], "turns":[{"id":sid,"state":"completed"}]}
+        self.assertTrue(all(ok for _, ok in acceptance.new_project_checks("new", "old", request)))
+        graphs.append({"id":"shared","kind":"memory","text":acceptance.MARKERS["shared"][1]})
+        self.assertFalse(all(ok for _, ok in acceptance.new_project_checks("new", "old", request)))
+        sessions[0]["projectId"] = "old"
+        self.assertFalse(next(acceptance.new_project_checks("new", "old", request))[1])
+
     def test_workforce_registry_checks(self):
         registry = {"revision": "abc", "members": [{"id": "a", "name": "AI Architect", "role": "Architecture"}]}
         self.assertTrue(all(ok for _, ok in acceptance.workforce_checks(lambda route: registry)))

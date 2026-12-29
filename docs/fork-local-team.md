@@ -325,3 +325,34 @@ python3 scripts/fork-local-acceptance.py <disposable-project-id> --mixed-workflo
 Expected 4/4. This verifies receipts and dependency ordering, not a live bill
 or proof of provider sandboxing. If no eligible non-Codex subscription exists,
 leave this live check unverified. Restart and repeat the no-turn checks.
+
+### Milestone 5.7 — new-project workflow initialization
+
+In a project with no conversations, open Group chat → Team workflow. Enter a
+project-specific goal. The recommendation uses global identity definitions and
+the current project's bound conversations, not sessions from another project.
+Choose recommended team resets manual role choices. Each stage can be overridden.
+A new conversation displays its selected verified subscription account; preview
+does not bind identities, create worktrees, or send model messages. Start is the
+authorization to initialize blank native conversations and dispatch at most three
+turns. Existing eligible chats are reused. If initialization fails, recover the
+unchanged request; a retry uses the same launch IDs. No paid account fallback.
+
+Read-only planning and review require Codex. Sequential implementation can use
+an explicitly selected Claude Code or Antigravity subscription. Other installed
+or authenticated harnesses are shown in provider inventory, not treated as
+verified subscription accounts. New chats use the native provider's default
+model; use an existing recipient conversation for manual model settings.
+
+Local acceptance (after a fresh project's marked workflow completes):
+```sh
+python3 scripts/fork-local-acceptance.py autoshorts --usage --routing --workforce --collaboration --provider-inventory --new-project slap-rush
+```
+Use an empty project with three new conversations and this task:
+`NEW-PROJECT-TEST-001: Review the database architecture of this project, propose one improvement and regression tests. Do not modify files.`
+Leave implementation unchecked. The script checks real workflow receipts,
+project-scoped identities and history, and absence of the old project's test
+memory markers. It does not start agents or consume model turns. Repeat after
+a clean restart. If slap-rush already has conversations, use another empty
+project ID. The original AutoShorts baseline must remain the completed
+parallel workflow with the earlier tagged messages.

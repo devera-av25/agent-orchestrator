@@ -4,16 +4,58 @@ import { describe, expect, it, vi } from "vitest";
 import { ProjectTeamWorkflow } from "./ProjectTeamWorkflow";
 import type { components } from "../../api/schema";
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
-vi.mock("../lib/api-client", async (original) => ({ ...await original<typeof import("../lib/api-client")>(), apiClient: { GET: mocks.get, POST: mocks.post } }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
+vi.mock("../lib/api-client", async (original) => ({ ...await original<typeof import("../lib/api-client")>(), apiClient: { GET: mocks.get, POST: mocks.post, PUT: mocks.put } }));
 
 describe("team knowledge probe", () => {
+
+ it("previews and launches the recommended team on an empty project only after Start", async () => {
+  const members = ["Architect","Developer","QA Engineer","Database Engineer"].map((role,i)=>({id:"m"+i,name:"AI "+role,role}));
+  const project = {id:"p2",config:{teamMembers:[]}} as components["schemas"]["Project"];
+  const sessions: Record<string,unknown>[]=[];
+  mocks.get.mockReset(); mocks.post.mockReset(); mocks.put.mockReset();
+  mocks.get.mockImplementation(async(route,options)=>{
+   if(route.endsWith("/team-workflow"))return {data:{state:"idle",turnIds:[]}};
+   if(route.endsWith("/workforce"))return {data:{members,revision:"r"}};
+   if(route.endsWith("/agents/accounts"))return {data:{accounts:[{id:"c",provider:"codex",kind:"subscription",loggedIn:true,signedIn:true,default:true}]}};
+   if(route==="/api/v1/projects/{id}")return {data:{status:"ok",project}};
+   if(route==="/api/v1/sessions")return {data:{sessions}};
+   if(route.endsWith("/conversation"))return {data:{sessionId:options.params.path.sessionId,controller:"ready",settings:{approvalMode:"accept-edits"}}};
+   if(route.includes("/accounts/sessions/"))return {data:{codex:"c"}};
+   throw Error(route);
+  });
+  mocks.put.mockImplementation(async(_route,opts)=>({data:{project:{...project,config:opts.body.config}}}));
+  mocks.post.mockImplementation(async(route,opts)=>{
+   if(route.endsWith("/delegate")){
+    const id="s"+sessions.length;
+    sessions.push({id,projectId:"p2",mode:"chat",harness:"codex",teamMemberId:opts.body.teamMemberId,provisionState:"ready"});
+    return {data:{workerId:id}};
+   }
+   if(route.endsWith("/team-workflow"))return {data:{state:"running"}};
+   throw Error(route);
+  });
+  const qc=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const view=render(<QueryClientProvider client={qc}><ProjectTeamWorkflow project={project} sessions={[]}/></QueryClientProvider>);
+  fireEvent.change(screen.getByLabelText("Task or question"),{target:{value:"Review SQLite database"}});
+  const start=screen.getByRole("button",{name:"Start team workflow"});
+  await waitFor(()=>expect(start).toBeEnabled());
+  expect(screen.getByLabelText("Architect conversation")).toHaveValue("member:m3");
+  expect(screen.getByLabelText("Developer conversation")).toHaveValue("member:m1");
+  expect(screen.getByLabelText("QA / reviewer conversation")).toHaveValue("member:m2");
+  expect(mocks.post).not.toHaveBeenCalled();expect(mocks.put).not.toHaveBeenCalled();
+  fireEvent.click(start);
+  await waitFor(()=>expect(mocks.post.mock.calls.filter(c=>c[0].endsWith("/team-workflow"))).toHaveLength(1));
+  expect(mocks.post.mock.calls.filter(c=>c[0].endsWith("/delegate"))).toHaveLength(3);
+  expect(mocks.post.mock.calls.at(-1)?.[1].body).toMatchObject({architect:"s0",developer:"s1",reviewer:"s2",implement:false});
+  view.unmount();qc.clear();
+ });
 
  it("refreshes only the chosen existing Architect and displays actual native counts", async () => {
   const member = {id:"a1",name:"Architect",role:"Plan"};
   const project = {id:"p1",config:{teamMembers:[member]}} as components["schemas"]["Project"];
-  const session = {id:"p1-1",harness:"codex",teamMemberId:"a1",displayName:"Existing chat",displayStatus:"Idle"} as unknown as components["schemas"]["ControllersSessionView"];
-  mocks.get.mockResolvedValue({data:{state:"idle",turnIds:[]}});
+  const session = {id:"p1-1",projectId:"p1",mode:"chat",harness:"codex",teamMemberId:"a1",displayName:"Existing chat",displayStatus:"Idle"} as unknown as components["schemas"]["ControllersSessionView"];
+  mocks.get.mockReset();mocks.post.mockReset();
+  mocks.get.mockResolvedValue({data:{state:"idle",turnIds:[],members:[],accounts:[]}});
   mocks.post.mockResolvedValue({data:{inventoryKnown:true,advertised:true,callSucceeded:true,nodes:5,edges:4,detail:"Native call succeeded"}});
   const qc = new QueryClient({defaultOptions:{queries:{retry:false}}});
   const view=render(<QueryClientProvider client={qc}><ProjectTeamWorkflow project={project} sessions={[session]}/></QueryClientProvider>);

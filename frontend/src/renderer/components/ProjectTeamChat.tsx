@@ -308,9 +308,9 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
    <div className="space-y-1 py-2">{recent.map(session=>{const history=histories.get(session.id);return <div key={session.id} className="flex flex-wrap items-center gap-2"><span>{memberName(session)} · {session.harness} · {history?.controller??session.displayStatus}</span>{history ? <span className="text-muted-foreground">{t("team.activityQueue",{count:history.turns.filter(turn=>turn.state==="queued").length})}</span>:null}<Button size="sm" variant="quiet" onClick={()=>openChat(session.id)}>{t("team.openChat")}</Button></div>;})}</div>
   </details>:null}
   {list.isLoading ? <p className="text-sm text-muted-foreground">{t("team.chatLoading")}</p> : null}
-		{recent.length === 0 && !list.isLoading ? <p className="text-sm text-muted-foreground">{t("team.noChats")}</p> : null}
+		{!panel && recent.length === 0 && !list.isLoading ? <p className="text-sm text-muted-foreground">{t("team.noChats")}</p> : null}
 
-		{workspace ? <div hidden={panel !== "workflow"} className={panel === "workflow" ? "min-h-0 flex-1 overflow-y-auto pb-3" : ""}><ProjectTeamWorkflow key={workflowDraft} project={project} sessions={recent} initialGoal={workflowDraft} /></div> : null}
+		{workspace ? <div hidden={panel !== "workflow"} className={panel === "workflow" ? "min-h-0 flex-1 overflow-y-auto pb-3" : ""}><ProjectTeamWorkflow key={project.id+":"+workflowDraft} project={project} sessions={recent} initialGoal={workflowDraft} /></div> : null}
 		{workspace && panel === "usage" ? <div className="min-h-0 flex-1 overflow-y-auto pb-3"><ProjectTeamUsage project={project} sessions={sessions} /></div> : null}
 		<div hidden={panel !== null} ref={feedRef} onScroll={(event) => { const el = event.currentTarget; stickToEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} className={workspace ? "min-h-0 flex-1 space-y-4 overflow-y-auto py-4" : "max-h-96 space-y-3 overflow-y-auto rounded-md border p-3"}>
 			{rows.map(({ session, message }) => <div key={session.id + ":" + message.id} className="min-w-0 space-y-1 break-words">
@@ -343,7 +343,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 			{workspace && dormant ? <span className="text-xs text-muted-foreground">{t("team.newWorkforceConversation")}</span>:null}
 		{workspace&&dormant ? <label className="flex flex-col gap-1 text-sm">{t("team.providerChoice")}
             <select className="rounded-md border bg-background p-2" value={launchProvider} disabled={pending} onChange={e=>{setLaunchProvider(e.target.value as ""|TeamProvider);setLaunchAccount("");}}>
-              <option value="">{t("team.autoSubscription")}</option><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="agy">Antigravity (AGY)</option>
+              <option value="">{t("team.autoSubscription")}</option><option value="codex">{t("team.providerCodex")}</option><option value="claude">{t("team.providerClaude")}</option><option value="agy">{t("team.providerAgy")}</option>
             </select></label>:null}
         {workspace&&dormant ? <label className="flex flex-col gap-1 text-sm">{t("team.accountOverride")}
 			<select className="rounded-md border bg-background p-2" value={launchAccount} disabled={pending} onChange={e=>setLaunchAccount(e.target.value)}>

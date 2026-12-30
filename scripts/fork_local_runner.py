@@ -257,6 +257,39 @@ class IsolatedDaemon:
         self.process = None
 
 
+FIXTURE_BASE = "main"
+
+
+def initialize_fixture_repo(repo, env):
+    """Seed a disposable local-only repo with an authoritative default branch."""
+    repo.mkdir()
+    # Ignore the caller's init.defaultBranch and templates. Persist safe Git
+    # settings in this fixture only, including AO's local-default metadata.
+    commands = [
+        ["init", "-q", "--template=", "-b", FIXTURE_BASE],
+        ["config", "--local", "ao.defaultBranch", FIXTURE_BASE],
+        ["config", "--local", "core.hooksPath", "/dev/null"],
+        ["config", "--local", "commit.gpgsign", "false"],
+        ["-c", "user.name=AO Acceptance", "-c", "user.email=acceptance@example.invalid",
+         "commit", "--allow-empty", "-qm", "fixture"],
+        ["rev-parse", "--verify", "refs/heads/" + FIXTURE_BASE + "^{commit}"],
+    ]
+    for args in commands:
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+
+
+def register_fixture_project(request, repo, project, members):
+    # Automatic branch resolution deliberately rejects ordinary repos with no
+    # remote HEAD or recorded AO default. Explicitly select the seeded branch.
+    created = request("/projects", "POST", {"path": str(repo), "projectId": project,
+        "name": project, "config": {"defaultBranch": FIXTURE_BASE, "teamMembers": members}})["project"]
+    if created["id"] != project or Path(created["path"]).resolve() != repo.resolve():
+        raise RuntimeError("Fixture project identity mismatch")
+    if (created.get("config") or {}).get("defaultBranch") != FIXTURE_BASE or created.get("defaultBranch") != FIXTURE_BASE:
+        raise RuntimeError("Fixture project did not retain its explicit Git default branch")
+    print(f"Fixture Git base: {FIXTURE_BASE} (local-only, explicit project default)", flush=True)
+
+
 def offline_restart():
     """Verify real daemon persistence without native credentials or model turns."""
     with tempfile.TemporaryDirectory(prefix="ao-acceptance-offline-") as directory:
@@ -271,24 +304,13 @@ def offline_restart():
         daemon.env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
                           XDG_DATA_HOME=str(home / "data"), CODEX_HOME=str(home / "codex"))
         repo = profile / "repo"
-        repo.mkdir()
         try:
-            commands = [
-                ["init", "-q", "--template="],
-                ["-c", "user.name=AO Acceptance", "-c", "user.email=acceptance@example.invalid",
-                 "commit", "--allow-empty", "-qm", "fixture"],
-            ]
-            for args in commands:
-                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", *args],
-                               cwd=repo, env=daemon.env, check=True)
+            initialize_fixture_repo(repo, daemon.env)
             project = "ao-offline-" + uuid.uuid4().hex[:12]
             member = {"id": str(uuid.uuid4()), "name": "Acceptance Reviewer", "role": "QA", "instructions": "Test only."}
             daemon.start()
             request = daemon.request
-            created = request("/projects", "POST", {"path": str(repo), "projectId": project,
-                        "name": project, "config": {"teamMembers": [member]}})
-            if created["project"]["id"] != project:
-                raise RuntimeError("Offline fixture project mismatch")
+            register_fixture_project(request, repo, project, [member])
             before = request(f"/projects/{project}")["project"]["config"]["teamMembers"]
             if not any(m["id"] == member["id"] for m in before):
                 raise RuntimeError("Offline fixture roster missing")
@@ -359,6 +381,7 @@ def fixture_ready(request, project, sid, member_id, provider, account_id, eviden
             error = str(row["provisionError"]).lower()
             observation["provisionErrorCategory"] = next(
                 (category for category, words in (
+                    ("git-default-branch", ("default branch", "default_branch", "no remote or orchestrator-recorded default", "no base ref")),
                     ("authentication", ("auth", "sign in", "login", "unauthorized", "credential")),
                     ("quota", ("quota", "rate limit", "429")),
                     ("timeout", ("timeout", "timed out", "deadline")),
@@ -436,17 +459,13 @@ def live(verifier):
             print("BLOCKED: no distinct eligible destination provider; zero model turns")
             return results + ["BLOCKED"]
         repo = profile / "fixture"
-        repo.mkdir()
-        for args in (["init", "-q"], ["-c", "user.name=AO Acceptance", "-c", "user.email=acceptance@example.invalid", "commit", "--allow-empty", "-qm", "fixture"]):
-            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", *args], cwd=repo, env=daemon.env, check=True)
+        initialize_fixture_repo(repo, daemon.env)
         project = "ao-acceptance-" + run.lower()
         members = [
             {"id": str(uuid.uuid4()), "name": "Acceptance Developer", "role": "Developer", "instructions": "Reply only to the test. Never modify files or launch agents."},
             {"id": str(uuid.uuid4()), "name": "Acceptance Reviewer", "role": "QA Engineer", "instructions": "Reply only to the test. Never modify files or launch agents."},
         ]
-        created = request("/projects", "POST", {"path": str(repo), "projectId": project, "name": project, "config": {"teamMembers": members}})
-        if created["project"]["id"] != project:
-            raise RuntimeError("Fixture identity mismatch")
+        register_fixture_project(request, repo, project, members)
         ids = {}
         fixtures = (("source", members[0], "codex"), ("destination", members[0], target), ("reviewer", members[1], "codex"))
         for key, member, provider in fixtures:

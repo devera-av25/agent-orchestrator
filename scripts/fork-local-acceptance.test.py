@@ -279,6 +279,50 @@ class RunnerTest(unittest.TestCase):
         for key in ("AO_DATA_DIR", "VITE_AO_API_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "GH_TOKEN"):
             self.assertNotIn(key, env)
 
+    def test_fixture_repo_seeds_authoritative_branch_and_three_real_worktrees(self):
+        import subprocess
+        import tempfile
+        from fork_local_runner import initialize_fixture_repo, FIXTURE_BASE, clean_env
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            repo = root / "fixture"
+            global_config = root / "gitconfig"
+            global_config.write_text("[init]\n\tdefaultBranch = different\n[commit]\n\tgpgsign = true\n")
+            env = {**clean_env(), "GIT_CONFIG_GLOBAL": str(global_config), "GIT_CONFIG_NOSYSTEM": "1"}
+            initialize_fixture_repo(repo, env)
+
+            def git(*args, cwd=repo):
+                return subprocess.check_output(["git", *args], cwd=cwd, env=env, stderr=subprocess.PIPE, text=True).strip()
+
+            self.assertEqual(git("symbolic-ref", "--short", "HEAD"), FIXTURE_BASE)
+            self.assertEqual(git("config", "--local", "--get", "ao.defaultBranch"), FIXTURE_BASE)
+            self.assertEqual(git("config", "--local", "--get", "commit.gpgsign"), "false")
+            self.assertEqual(git("remote"), "")
+            commit = git("rev-parse", "refs/heads/" + FIXTURE_BASE)
+            git("config", "extensions.worktreeConfig", "true")
+            for role in ("source", "destination", "reviewer"):
+                path = root / role
+                git("worktree", "add", "-b", "acceptance/" + role, str(path), "refs/heads/" + FIXTURE_BASE)
+                self.assertEqual(git("rev-parse", "HEAD", cwd=path), commit)
+            self.assertEqual(git("symbolic-ref", "--short", "HEAD"), FIXTURE_BASE)
+
+    def test_fixture_registration_requires_explicit_default_branch(self):
+        from fork_local_runner import register_fixture_project, FIXTURE_BASE
+        from unittest.mock import Mock
+        repo = Path("/fixture")
+        members = [{"id": "member"}]
+        row = {"id": "fixture", "path": str(repo), "defaultBranch": FIXTURE_BASE,
+               "config": {"defaultBranch": FIXTURE_BASE}}
+        request = Mock(return_value={"project": row})
+        with redirect_stdout(io.StringIO()):
+            register_fixture_project(request, repo, "fixture", members)
+        request.assert_called_once_with("/projects", "POST", {"path": str(repo), "projectId": "fixture",
+            "name": "fixture", "config": {"defaultBranch": FIXTURE_BASE, "teamMembers": members}})
+        for changed in ({"config": {}}, {"config": {"defaultBranch": "auto"}}, {"defaultBranch": "auto"}):
+            request.return_value = {"project": {**row, **changed}}
+            with self.assertRaisesRegex(RuntimeError, "explicit Git default branch"):
+                register_fixture_project(request, repo, "fixture", members)
+
     def fixture_request(self, states, *, row_changes=None, snapshot_changes=None, account="subscription"):
         calls = []
         state_iter = iter(states)
@@ -359,6 +403,16 @@ class RunnerTest(unittest.TestCase):
             fixture_ready(request, "fixture", "fixture-1", "member", "agy", "subscription", evidence)
         self.assertEqual(evidence["observations"][-1]["provisionErrorCategory"], "authentication")
         self.assertNotIn("SECRET_TEST_VALUE", json.dumps(evidence) + console.getvalue())
+        self.assertFalse(any(m == "POST" for _, m in calls))
+
+    def test_fixture_reports_git_default_branch_error_without_raw_output(self):
+        from fork_local_runner import fixture_ready
+        request, calls = self.fixture_request([("failed", "stopped")],
+            row_changes={"provisionError": "default branch unresolved: no remote or Orchestrator-recorded default"})
+        evidence = {"role": "source"}
+        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "source.*startup unavailable"):
+            fixture_ready(request, "fixture", "fixture-1", "member", "agy", "subscription", evidence)
+        self.assertEqual(evidence["observations"][-1]["provisionErrorCategory"], "git-default-branch")
         self.assertFalse(any(m == "POST" for _, m in calls))
 
 

@@ -102,14 +102,12 @@ test("chat minimap does not make the session pane scroll horizontally", async ({
 	await expect.poll(() => activeMarker.evaluate((node) => node.getBoundingClientRect().width))
 		.toBeGreaterThan(27.5);
 
-	const pane = await page.locator("#terminal > div").evaluate((node) => ({
-		overflow: node.scrollWidth - node.clientWidth,
-		overflowX: getComputedStyle(node).overflowX,
-	}));
-	// Keep the assertion red-capable: the marker still crosses the pane edge, but
-	// the pane must clip that visual flourish instead of offering a native scrollbar.
-	expect(pane.overflow).toBeGreaterThan(0);
-	expect(pane.overflowX).toBe("hidden");
+	const pane = page.locator("#terminal > div");
+	// The expanded marker may fit completely in a wide gutter or be clipped.
+	// Neither case may expose horizontal scrolling to the user.
+	await expect(pane).toHaveCSS("overflow-x", /^(hidden|clip)$/);
+	await page.mouse.wheel(400, 0);
+	await expect.poll(() => pane.evaluate(node => node.scrollLeft)).toBe(0);
 });
 
 test("chat minimap stays while the chat has room beside the text, even with the inspector open", async ({ page }) => {

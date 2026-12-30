@@ -1,4 +1,4 @@
-import { fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
@@ -14,7 +14,7 @@ const { history } = vi.hoisted(() => ({
 		back: vi.fn(),
 		forward: vi.fn(),
 		location: { state: { __TSR_index: 0 } },
-		subscribe: vi.fn(() => () => undefined),
+		subscribe: vi.fn((_listener: (event: { location: { state: { __TSR_index: number } }; action: { type: string } }) => void) => () => undefined),
 	},
 }));
 
@@ -88,6 +88,21 @@ describe("TitlebarNav", () => {
 		rerender(<TooltipProvider><TitlebarNav isFullScreen zoomFactor={1.25} /></TooltipProvider>);
 		expect(onResize).toHaveBeenCalledTimes(4);
 		window.removeEventListener("resize", onResize);
+	});
+
+	it("allows forward navigation from a back-locked home route", () => {
+		useUiStore.setState({ isSidebarOpen: false });
+		history.forward.mockClear();
+		const { rerender } = render(<TitlebarNav />);
+		const notify = history.subscribe.mock.calls.at(-1)![0];
+		act(() => notify({ location: { state: { __TSR_index: 1 } }, action: { type: "PUSH" } }));
+		act(() => notify({ location: { state: { __TSR_index: 0 } }, action: { type: "BACK" } }));
+		rerender(<TooltipProvider><TitlebarNav historyLocked /></TooltipProvider>);
+		expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
+		const forward = screen.getByRole("button", { name: "Go forward" });
+		expect(forward).toBeEnabled();
+		fireEvent.click(forward);
+		expect(history.forward).toHaveBeenCalledOnce();
 	});
 
 	it("enables Settings Back even on home without route history", () => {

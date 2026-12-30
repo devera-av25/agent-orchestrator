@@ -226,7 +226,7 @@ export function TitlebarNav({
               <ArrowLeft className="size-icon-md" aria-hidden="true" />
             </TitlebarButton>
             <TitlebarButton
-              disabled={historyLocked || !canGoForward}
+              disabled={!canGoForward}
               label={t("titlebar.goForward")}
               onClick={() => router.history.forward()}
               shortcut="history-forward"

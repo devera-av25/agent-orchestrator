@@ -16,36 +16,49 @@ async function openWithDeadHost(page: Page, deleteStatus = 204) {
 		const lab: Lab = { connects: 0, removed: [], deleted: [], deleteStatus };
 		(window as unknown as { __lab: Lab }).__lab = lab;
 		let listed = [dead];
-		const ao = (window as unknown as { ao: Record<string, Record<string, unknown>> }).ao;
-		ao.cloud.getSession = async () => ({ user: { id: "user_e2e", email: "e2e@example.test", displayName: "E2E" }, organizations: [] });
-		ao.cloud.onSessionChanged = () => () => undefined;
-		Object.assign(ao.remotes, {
-			list: async () => listed,
-			syncAccountHosts: async () => undefined,
-			// What Electron hands the renderer when remotes:connect rejects.
-			connect: async (url: string) => {
-				lab.connects += 1;
-				throw new Error(`Error invoking remote method 'remotes:connect': Error: host ${url} is offline`);
-			},
-			remove: async (url: string) => {
-				lab.removed.push(url);
-				listed = listed.filter((host) => host.url !== url);
-			},
-		});
-		ao.cloudCp = {
-			...(ao.cloudCp ?? {}),
-			request: async (request: { method: string; path: string }) => {
-				const match = request.path.match(/^\/api\/cloud\/v1\/me\/hosts\/([^/?]+)/);
-				if (request.method === "DELETE" && match) {
-					lab.deleted.push(decodeURIComponent(match[1]));
-					return { status: lab.deleteStatus, headers: { "content-type": "application/json" }, body: lab.deleteStatus === 204 ? "" : JSON.stringify({ error: "unavailable" }) };
-				}
-				if (request.method === "GET" && request.path === "/api/cloud/v1/me/hosts") {
-					return { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ hosts: listed }) };
-				}
-				return { status: 404, headers: { "content-type": "application/json" }, body: "{}" };
-			},
+		type Bridge = Record<string, Record<string, unknown>>;
+		const target = window as unknown as { ao?: Bridge; aoBridge?: Bridge };
+		const configure = (ao: Bridge) => {
+			ao.cloud.getSession = async () => ({ user: { id: "user_e2e", email: "e2e@example.test", displayName: "E2E" }, organizations: [] });
+			ao.cloud.onSessionChanged = () => () => undefined;
+			Object.assign(ao.remotes, {
+				list: async () => listed,
+				syncAccountHosts: async () => undefined,
+				// What Electron hands the renderer when remotes:connect rejects.
+				connect: async (url: string) => {
+					lab.connects += 1;
+					throw new Error(`Error invoking remote method 'remotes:connect': Error: host ${url} is offline`);
+				},
+				remove: async (url: string) => {
+					lab.removed.push(url);
+					listed = listed.filter((host) => host.url !== url);
+				},
+			});
+			ao.cloudCp = {
+				...(ao.cloudCp ?? {}),
+				request: async (request: { method: string; path: string }) => {
+					const match = request.path.match(/^\/api\/cloud\/v1\/me\/hosts\/([^/?]+)/);
+					if (request.method === "DELETE" && match) {
+						lab.deleted.push(decodeURIComponent(match[1]));
+						return { status: lab.deleteStatus, headers: { "content-type": "application/json" }, body: lab.deleteStatus === 204 ? "" : JSON.stringify({ error: "unavailable" }) };
+					}
+					if (request.method === "GET" && request.path === "/api/cloud/v1/me/hosts") {
+						return { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ hosts: listed }) };
+					}
+					return { status: 404, headers: { "content-type": "application/json" }, body: "{}" };
+				},
+			};
+			// cloudCpFetch checks aoBridge before ao. Both names must resolve to
+			// the same fixture, regardless of the order of Playwright init scripts.
+			target.aoBridge = ao;
+			return ao;
 		};
+		let bridge = target.ao ? configure(target.ao) : undefined;
+		Object.defineProperty(target, "ao", {
+			configurable: true,
+			get: () => bridge,
+			set: (value: Bridge) => { bridge = configure(value); },
+		});
 	}, { dead: DEAD, deleteStatus });
 	// Also intercept the browser fallback, so a missing preload bridge cannot
 	// accidentally reach a real cloud service during this renderer fixture.
@@ -114,7 +127,9 @@ test("a removal Orchestrator Cloud refuses keeps the host and says why @T0", asy
 	await page.getByRole("button", { name: `Actions for ${DEAD.label}` }).click();
 	await page.getByRole("menuitem", { name: `Remove ${DEAD.label}` }).click();
 	const dialog = page.getByRole("dialog", { name: `Remove ${DEAD.label}?` });
+	await expect(dialog).toContainText(`This removes ${DEAD.label} from your account`);
 	await dialog.getByRole("button", { name: "Remove" }).click();
+	await expect.poll(async () => (await lab(page)).deleted).toEqual([DEAD.hostId]);
 	await expect(dialog.getByRole("alert")).toContainText("(503)");
 	expect(await lab(page)).toMatchObject({ deleted: [DEAD.hostId], removed: [] });
 	await dialog.getByRole("button", { name: "Cancel" }).click();

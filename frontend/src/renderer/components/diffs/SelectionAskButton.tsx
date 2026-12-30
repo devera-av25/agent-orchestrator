@@ -80,9 +80,10 @@ export function SelectionAskButton({ onAsk, onDismiss, source }: {
 			const keyboardScope = selection.host?.closest("[data-code-selection-keyboard-scope]");
 			const onSurface = Boolean(target && (target === keyboardScope || target === selection.viewport ||
 				(surface && (surface.contains(target) || event.composedPath().includes(surface) ||
-					// Chromium may focus the scrollable review container above the
-					// clipping surface after a native drag.
-					(target.contains(surface) && /(auto|scroll)/.test(getComputedStyle(target).overflowY))))));
+					// Chromium may focus a non-scrollable owning pane above the
+					// clipping surface after a native drag. Live range matching below
+					// still prevents a stale or unrelated selection from handling keys.
+					(target.contains(surface) && !target.closest("button, a, [role=button], [role=tab]"))))));
 			const liveRange = selection.host && codeSelectionRange(selection.host);
 			const matches = selectionRangesEqual(liveRange ?? undefined, selection.textRange);
 			const documentTarget = !target || target === document.body || target === document.documentElement;

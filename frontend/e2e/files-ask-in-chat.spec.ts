@@ -341,7 +341,10 @@ test.describe("Add to chat from highlighted code", () => {
 		const toolbar = page.locator("[data-chat-selection-actions]");
 		await expect(toolbar).toBeVisible();
 		await expect(toolbar.getByRole("button", { name: "Add to side chat" })).toBeDisabled();
-		await expect(toolbar.locator("svg")).toHaveCount(0);
+		await expect(toolbar.getByRole("button", { name: "Add to chat" })).toBeVisible();
+		// The current control intentionally includes decorative icons; accessible
+		// labels and disabled semantics must remain independent of those icons.
+		await expect(toolbar.locator('svg:not([aria-hidden="true"])')).toHaveCount(0);
 		const check = async () => {
 			const pane = (await log.boundingBox())!;
 			const box = (await toolbar.boundingBox())!;
@@ -568,6 +571,11 @@ test.describe("Add to chat from highlighted code", () => {
 		await scroll("top");
 		await expect(askButton(page)).toBeVisible();
 
+		const selectionText = () => row(page, CENTER, 3).evaluate(element =>
+			(element.getRootNode() as ShadowRoot & { getSelection: () => Selection }).getSelection().toString(),
+		);
+		const selectedText = await selectionText();
+		expect(selectedText.length).toBeGreaterThan(0);
 		// Replace every row with a fresh copy, as the viewer does when it redraws.
 		// The selection survives the rebuild (so a drag or shift+click anchor
 		// outlives it), and the button with it.
@@ -576,6 +584,7 @@ test.describe("Add to chat from highlighted code", () => {
 				column.replaceChildren(...[...column.children].map((child) => child.cloneNode(true)));
 			}
 		});
+		await expect.poll(selectionText).toBe(selectedText);
 		await expect(askButton(page)).toBeVisible();
 		await page.keyboard.press("ControlOrMeta+L");
 		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();

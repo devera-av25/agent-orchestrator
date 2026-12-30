@@ -144,6 +144,19 @@ describe("SelectionAskButton", () => {
 		expect(onAsk).toHaveBeenCalledOnce();
 	});
 
+	it.each(["Escape", "l"])("handles %s when the owning non-scrollable review pane receives focus", key => {
+		const selected = keyboardSelection(), onAsk = vi.fn();
+		const owner = document.createElement("div");
+		owner.setAttribute("data-test-selection-scope", "");
+		owner.tabIndex = -1;
+		selected.scope.before(owner); owner.append(selected.scope);
+		render(<SelectionAskButton onAsk={onAsk} onDismiss={selected.dismiss} source={selected.store} />);
+		act(() => owner.focus());
+		expect(fireEvent.keyDown(owner, { key, ctrlKey: key === "l" })).toBe(false);
+		if (key === "Escape") expect(selected.dismiss).toHaveBeenCalledOnce();
+		else expect(onAsk).toHaveBeenCalledOnce();
+	});
+
 	it("does not claim other controls in the outer file viewport or a changed selection", () => {
 		const selected = keyboardSelection({ outerViewport: true }), onAsk = vi.fn();
 		render(<SelectionAskButton onAsk={onAsk} source={selected.store} />);

@@ -328,6 +328,73 @@ def stable_snapshot(request, project, ids):
             "usage": sorted((s["sessionId"], s["tokens"], s["events"]) for s in usage["sessions"])}
 
 
+def fixture_ready(request, project, sid, member_id, provider, account_id, evidence, timeout=120):
+    """Wait for the exact promptless fixture, with at most one safe resume."""
+    deadline = time.monotonic() + timeout
+    label = f"{evidence['role']} ({provider})"
+    evidence.setdefault("observations", [])
+    evidence.setdefault("resumeRequested", False)
+    evidence["bindingVerified"] = False
+    evidence["outcome"] = "checking"
+    while True:
+        rows = request(f"/sessions?project={project}&kind=worker")["sessions"]
+        row = next((row for row in rows if row["id"] == sid), None)
+        if not row or row.get("projectId") != project or row.get("teamMemberId") != member_id or row.get("harness") != HARNESS[provider] or row.get("mode") != "chat":
+            raise RuntimeError(f"{label}: fixture session binding mismatch")
+        snapshot = request(f"/sessions/{sid}/conversation?limit=1")
+        if snapshot.get("sessionId") != sid:
+            raise RuntimeError(f"{label}: fixture conversation identity mismatch")
+        provision = row.get("provisionState") or "ready"
+        controller = snapshot.get("controller")
+        observation = {
+            "provision": provision, "controller": controller,
+            "terminated": bool(row.get("isTerminated")),
+            "hibernated": bool(row.get("hibernatedAt")),
+            "steps": [{"id": step.get("id"), "status": step.get("status")}
+                      for step in row.get("provisionSteps") or []],
+        }
+        if row.get("provisionError"):
+            # Provider errors may contain credentials or other private material.
+            # Retain only a fixed diagnostic category; never export the raw text.
+            error = str(row["provisionError"]).lower()
+            observation["provisionErrorCategory"] = next(
+                (category for category, words in (
+                    ("authentication", ("auth", "sign in", "login", "unauthorized", "credential")),
+                    ("quota", ("quota", "rate limit", "429")),
+                    ("timeout", ("timeout", "timed out", "deadline")),
+                    ("runtime", ("executable", "not found", "spawn", "permission denied")),
+                    ("connection", ("connect", "network", "socket", "transport")),
+                ) if any(word in error for word in words)), "other")
+        if not evidence["observations"] or evidence["observations"][-1] != observation:
+            evidence["observations"].append(observation)
+            print(f"Fixture {label}: {json.dumps(observation)}", flush=True)
+        if provision == "failed" or observation["terminated"] or observation["hibernated"]:
+            raise RuntimeError(f"{label}: fixture startup unavailable; no message sent")
+        if snapshot.get("turns") or snapshot.get("hasMoreBefore") or any(m.get("role") == "user" for m in (snapshot.get("messages") or [])):
+            raise RuntimeError(f"{label}: unexpected fixture turn or user message; refusing to send")
+        if provision == "ready" and controller in ("ready", "stopped"):
+            if request(f"/agents/accounts/sessions/{sid}").get(provider) != account_id:
+                raise RuntimeError(f"{label}: fixture subscription binding mismatch")
+            settings = snapshot.get("settings") or {}
+            if settings.get("approvalMode") != "accept-edits" or settings.get("fastMode") or settings.get("planMode"):
+                raise RuntimeError(f"{label}: unsafe fixture settings; refusing to send")
+            evidence["bindingVerified"] = True
+            if controller == "ready":
+                evidence["outcome"] = "ready"
+                print(f"Fixture {label}: ready (verified subscription, no turns)", flush=True)
+                return
+            if not evidence["resumeRequested"] and time.monotonic() < deadline:
+                evidence["resumeRequested"] = True
+                print(f"Fixture {label}: resuming the verified stopped conversation once", flush=True)
+                response = request(f"/sessions/{sid}/resume-agent", "POST")
+                if not response.get("ok") or response.get("sessionId") != sid:
+                    raise RuntimeError(f"{label}: fixture resume not confirmed")
+                continue
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"{label}: fixture conversation not ready ({provision}/{controller}); no message sent")
+        time.sleep(1)
+
+
 def live(verifier):
     home = Path.home() / ".ao" / "dev" / "fork-acceptance"
     for directory in (home.parents[1], home.parent, home):
@@ -344,6 +411,7 @@ def live(verifier):
         return ["BLOCKED"]
     daemon = IsolatedDaemon(profile, binary)
     results = []
+    fixture_evidence = {}
     try:
         daemon.start()
         request = daemon.request
@@ -380,26 +448,19 @@ def live(verifier):
         if created["project"]["id"] != project:
             raise RuntimeError("Fixture identity mismatch")
         ids = {}
-        for key, member, provider in (("source", members[0], "codex"), ("destination", members[0], target), ("reviewer", members[1], "codex")):
+        fixtures = (("source", members[0], "codex"), ("destination", members[0], target), ("reviewer", members[1], "codex"))
+        for key, member, provider in fixtures:
+            evidence = fixture_evidence[key] = {"role": key, "provider": provider, "outcome": "delegating"}
+            print(f"Starting fixture {key} ({provider}); empty brief, no model turn", flush=True)
             result = request("/orchestrators/delegate", "POST", {"projectId": project, "brief": "", "teamMemberId": member["id"],
                 "clientRequestId": str(uuid.uuid4()), "agent": HARNESS[provider], "mode": "chat", "approvalMode": "accept-edits", "accountId": allowed[provider]})
-            ids[key] = result["workerId"]
-        deadline = time.monotonic() + 120
-        for sid in ids.values():
-            while time.monotonic() < deadline:
-                snapshot = request(f"/sessions/{sid}/conversation?limit=1")
-                if snapshot["sessionId"] == sid and snapshot["controller"] == "ready":
-                    break
-                time.sleep(1)
-            else:
-                raise RuntimeError("Fixture conversation not ready; no message sent")
-        listed = {s["id"]: s for s in request(f"/sessions?project={project}&kind=worker")["sessions"]}
-        for key, provider, member in (("source", "codex", members[0]), ("destination", target, members[0]), ("reviewer", "codex", members[1])):
-            sid = ids[key]
-            if listed[sid].get("projectId") != project or listed[sid].get("teamMemberId") != member["id"] or listed[sid].get("harness") != HARNESS[provider]:
-                raise RuntimeError("Fixture session binding mismatch")
-            if request(f"/agents/accounts/sessions/{sid}").get(provider) != allowed[provider]:
-                raise RuntimeError("Fixture subscription binding mismatch")
+            sid = ids[key] = result["workerId"]
+            evidence["sessionId"] = sid
+            if list(ids.values()).count(sid) != 1:
+                raise RuntimeError(f"{key} ({provider}): duplicate fixture conversation")
+            fixture_ready(request, project, sid, member["id"], provider, allowed[provider], evidence)
+        for key, member, provider in fixtures:
+            fixture_ready(request, project, ids[key], member["id"], provider, allowed[provider], fixture_evidence[key])
         catalog = request(f"/sessions/{ids['source']}/conversation/models")["models"]
         settings = request("/settings")
         a, b, effort, other = model_pair(catalog, (settings.get("harnessDefaults") or {}).get("codex", {}).get("disabledModels") or [])
@@ -441,6 +502,14 @@ def live(verifier):
         return results + ["BLOCKED"]
     finally:
         daemon.stop()
+        for evidence in fixture_evidence.values():
+            if evidence.get("outcome") != "ready":
+                evidence["outcome"] = "blocked"
+        diagnostic = profile / "fixture-readiness.json"
+        diagnostic.write_text(json.dumps(fixture_evidence, indent=2) + "\n")
+        if REPORT:
+            REPORT.copy(diagnostic, "fixture-readiness.json")
+        print(f"Raw isolated daemon log remains local: {profile / 'daemon.log'}", flush=True)
 
 
 def print_check(label, passed):

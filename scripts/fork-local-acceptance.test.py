@@ -279,6 +279,88 @@ class RunnerTest(unittest.TestCase):
         for key in ("AO_DATA_DIR", "VITE_AO_API_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "GH_TOKEN"):
             self.assertNotIn(key, env)
 
+    def fixture_request(self, states, *, row_changes=None, snapshot_changes=None, account="subscription"):
+        calls = []
+        state_iter = iter(states)
+        state = None
+
+        def request(route, method="GET", body=None):
+            nonlocal state
+            calls.append((route, method))
+            if route.startswith("/sessions?"):
+                state = next(state_iter)
+                provision, controller = state
+                return {"sessions": [{"id": "fixture-1", "projectId": "fixture", "teamMemberId": "member",
+                    "harness": "agy", "mode": "chat", "provisionState": provision,
+                    "provisionSteps": [{"id": "agent", "status": provision}], **(row_changes or {})}]}
+            if route.endswith("/conversation?limit=1"):
+                return {"sessionId": "fixture-1", "controller": state[1], "turns": [], "messages": [],
+                        "settings": {"approvalMode": "accept-edits"}, **(snapshot_changes or {})}
+            if route == "/agents/accounts/sessions/fixture-1":
+                return {"agy": account}
+            if route == "/sessions/fixture-1/resume-agent" and method == "POST":
+                return {"ok": True, "sessionId": "fixture-1"}
+            raise AssertionError(route)
+        return request, calls
+
+    def test_fixture_waits_for_provisioning_and_controller_without_resume(self):
+        from fork_local_runner import fixture_ready
+        from unittest.mock import patch
+        request, calls = self.fixture_request([("provisioning", "stopped"), ("ready", "connecting"),
+                                               ("ready", "busy"), ("ready", "ready")])
+        evidence = {"role": "destination"}
+        with patch("fork_local_runner.time.sleep"), redirect_stdout(io.StringIO()):
+            fixture_ready(request, "fixture", "fixture-1", "member", "agy", "subscription", evidence)
+        self.assertEqual(evidence["outcome"], "ready")
+        self.assertTrue(evidence["bindingVerified"])
+        self.assertFalse(evidence["resumeRequested"])
+        self.assertEqual(len(evidence["observations"]), 4)
+        self.assertFalse(any(method == "POST" for _, method in calls))
+
+    def test_fixture_resumes_exact_verified_stopped_session_at_most_once(self):
+        from fork_local_runner import fixture_ready
+        request, calls = self.fixture_request([("ready", "stopped"), ("ready", "ready")])
+        evidence = {"role": "destination"}
+        with redirect_stdout(io.StringIO()):
+            fixture_ready(request, "fixture", "fixture-1", "member", "agy", "subscription", evidence)
+        self.assertEqual([r for r, m in calls if m == "POST"], ["/sessions/fixture-1/resume-agent"])
+        self.assertLess(calls.index(("/agents/accounts/sessions/fixture-1", "GET")),
+                        calls.index(("/sessions/fixture-1/resume-agent", "POST")))
+        request, calls = self.fixture_request([("ready", "stopped")])
+        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "destination.*not ready"):
+            fixture_ready(request, "fixture", "fixture-1", "member", "agy", "subscription", evidence, timeout=0)
+        self.assertFalse(any(m == "POST" for _, m in calls))
+
+    def test_fixture_blocks_foreign_account_settings_and_existing_turns(self):
+        from fork_local_runner import fixture_ready
+        cases = [
+            ({"row_changes": {"projectId": "other"}}, "session binding mismatch"),
+            ({"row_changes": {"teamMemberId": "other"}}, "session binding mismatch"),
+            ({"snapshot_changes": {"sessionId": "other"}}, "conversation identity mismatch"),
+            ({"account": "wrong"}, "subscription binding mismatch"),
+            ({"snapshot_changes": {"settings": {"approvalMode": "bypass"}}}, "unsafe fixture settings"),
+            ({"snapshot_changes": {"turns": [{"id": "present"}]}}, "unexpected fixture turn"),
+        ]
+        for kwargs, reason in cases:
+            with self.subTest(reason=reason):
+                request, calls = self.fixture_request([("ready", "stopped")], **kwargs)
+                with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, reason):
+                    fixture_ready(request, "fixture", "fixture-1", "member", "agy", "subscription", {"role": "destination"})
+                self.assertFalse(any(m == "POST" for _, m in calls))
+
+    def test_fixture_failure_evidence_omits_raw_provider_error(self):
+        import json
+        from fork_local_runner import fixture_ready
+        request, calls = self.fixture_request([("failed", "stopped")],
+            row_changes={"provisionError": "authentication failed SECRET_TEST_VALUE"})
+        evidence = {"role": "destination"}
+        console = io.StringIO()
+        with redirect_stdout(console), self.assertRaisesRegex(RuntimeError, "destination.*startup unavailable"):
+            fixture_ready(request, "fixture", "fixture-1", "member", "agy", "subscription", evidence)
+        self.assertEqual(evidence["observations"][-1]["provisionErrorCategory"], "authentication")
+        self.assertNotIn("SECRET_TEST_VALUE", json.dumps(evidence) + console.getvalue())
+        self.assertFalse(any(m == "POST" for _, m in calls))
+
 
 class ReportTest(unittest.TestCase):
     def test_preserves_stdout_stderr_exit_and_archive(self):

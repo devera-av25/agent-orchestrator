@@ -109,6 +109,7 @@ def regression(full):
         checks += [("Focused team and UI regressions", ["npm", "test", "--", *paths, "TeamExecutionPolicy"], frontend)]
     results = [run_command(label, cmd, cwd, env) for label, cmd, cwd in checks]
     if full:
+        results.append(offline_restart())
         results.append(run_command("Complete renderer browser regression", ["npm", "run", "test:e2e"], frontend,
                                    {**env, "CI": "true", "AO_E2E_PORT": str(available_port())}))
     return results
@@ -159,6 +160,55 @@ class IsolatedDaemon:
                 self.process.kill()
                 self.process.wait(timeout=10)
         self.process = None
+
+
+def offline_restart():
+    """Verify real daemon persistence without native credentials or model turns."""
+    with tempfile.TemporaryDirectory(prefix="ao-acceptance-offline-") as directory:
+        profile = Path(directory).resolve()
+        binary = profile / "ao"
+        status = run_command("Build offline persistence daemon", ["go", "build", "-o", str(binary), "./cmd/ao"], ROOT / "backend")
+        if status != "PASS":
+            return status
+        daemon = IsolatedDaemon(profile, binary)
+        home = profile / "home"
+        home.mkdir()
+        daemon.env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                          XDG_DATA_HOME=str(home / "data"), CODEX_HOME=str(home / "codex"))
+        repo = profile / "repo"
+        repo.mkdir()
+        try:
+            commands = [
+                ["init", "-q", "--template="],
+                ["-c", "user.name=AO Acceptance", "-c", "user.email=acceptance@example.invalid",
+                 "commit", "--allow-empty", "-qm", "fixture"],
+            ]
+            for args in commands:
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", *args],
+                               cwd=repo, env=daemon.env, check=True)
+            project = "ao-offline-" + uuid.uuid4().hex[:12]
+            member = {"id": str(uuid.uuid4()), "name": "Acceptance Reviewer", "role": "QA", "instructions": "Test only."}
+            daemon.start()
+            request = daemon.request
+            created = request("/projects", "POST", {"path": str(repo), "projectId": project,
+                        "name": project, "config": {"teamMembers": [member]}})
+            if created["project"]["id"] != project:
+                raise RuntimeError("Offline fixture project mismatch")
+            before = request(f"/projects/{project}")["project"]["config"]["teamMembers"]
+            if not any(m["id"] == member["id"] for m in before):
+                raise RuntimeError("Offline fixture roster missing")
+            previous_pid = daemon.process.pid
+            daemon.stop()
+            daemon.start()
+            passed = (daemon.process.pid != previous_pid and
+                      request(f"/projects/{project}")["project"]["config"]["teamMembers"] == before)
+            print_check("Offline actual daemon restart preserves project roster", passed)
+            return "PASS" if passed else "FAIL"
+        except (OSError, RuntimeError, KeyError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"BLOCKED: offline persistence fixture: {exc}", flush=True)
+            return "BLOCKED"
+        finally:
+            daemon.stop()
 
 
 def stable_snapshot(request, project, ids):

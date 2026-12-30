@@ -645,7 +645,8 @@ python3 scripts/fork-local-acceptance.py --live --allow-live
 
 `--quick` is the focused regression suite; `--full` runs complete frontend
 and backend unit/integration suites, typechecks, design lint and the complete renderer
-browser regression (upstream opt-in hardware/performance fixtures remain skipped). Both default to **zero native model turns**. Use
+browser regression (upstream opt-in hardware/performance fixtures remain skipped),
+and a no-model-turn daemon restart with a disposable project and roster. Both default to **zero native model turns**. Use
 `--full --allow-live` for the consolidated regression and live acceptance run.
 Live execution will not start if a preceding regression fails.
 

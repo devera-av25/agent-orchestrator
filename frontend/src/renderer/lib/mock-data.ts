@@ -135,7 +135,8 @@ export const mockWorkspaces: WorkspaceSummary[] = [
 				prs: [
 					demoPr(319, "open", "passing", "none"),
 					demoPr(320, "open", "pending", "none", "unknown"),
-					demoPr(321, "draft", "pending", "none", "unknown"),
+					demoPr(321, "merged", "passing", "none"),
+					demoPr(317, "closed"),
 				],
 			},
 			{
@@ -185,7 +186,7 @@ export const mockWorkspaces: WorkspaceSummary[] = [
 				status: "ci_failed",
 				kanbanColumn: "validating",
 				displayStatus: "Fixing CI failures",
-				autoInjectCI: true,
+				autoInjectCI: false,
 				createdAt: hoursAgo(8),
 				updatedAt: minutesAgo(46),
 				activity: { state: "idle", lastActivityAt: minutesAgo(46) },

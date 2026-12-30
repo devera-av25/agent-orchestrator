@@ -362,6 +362,71 @@ class ReportTest(unittest.TestCase):
             self.assertIn("Expected visible", summary)
 
 
+class BrowserRecheckTest(unittest.TestCase):
+    def test_recheck_refuses_empty_or_invalid_ids(self):
+        import json
+        import tempfile
+        from fork_local_runner import failed_browser_ids
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / ".last-run.json"
+            for values in ([], ["invalid"], ["a"*20+"-"+"b"*20]*2):
+                path.write_text(json.dumps({"failedTests": values}))
+                with self.assertRaises(ValueError):
+                    failed_browser_ids(path)
+
+    def test_recheck_matches_exact_ids_and_never_runs_unrelated_tests(self):
+        import json
+        import tempfile
+        from unittest.mock import patch
+        from fork_local_runner import renderer_browser
+        from fork_local_reports import Report
+        test_id = "a"*20+"-"+"b"*20
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            source = root / ".last-run.json"
+            original = json.dumps({"failedTests": [test_id]})
+            source.write_text(original)
+            report = Report(root, "recheck-browser", destination=root / "downloads")
+            def fake_run(label, args, cwd, env, **kwargs):
+                self.assertIn("--workers=2", args)
+                self.assertIn("--last-failed", args)
+                self.assertEqual(env["AO_SMOKE_BUILT"], "1")
+                path = Path(env["PLAYWRIGHT_JSON_OUTPUT_FILE"])
+                path.write_text(json.dumps({"suites": [{"specs": [{"id": test_id, "tests": [{}]}]}],
+                                            "stats": {"expected": 1, "unexpected": 0, "flaky": 0, "skipped": 0}}))
+                return "PASS"
+            with patch("fork_local_runner.REPORT", report), patch("fork_local_runner.ROOT", root), \
+                    patch("fork_local_runner.available_port", return_value=53123), \
+                    patch("fork_local_runner.run_command", side_effect=fake_run) as run:
+                self.assertEqual(renderer_browser(source), "PASS")
+                self.assertEqual(run.call_count, 2)
+                self.assertIn("--list", run.call_args_list[0].args[1])
+                self.assertNotIn("--list", run.call_args_list[1].args[1])
+            self.assertEqual(source.read_text(), original)
+            self.assertEqual(report.data["browser_recheck_count"], 1)
+
+    def test_recheck_aborts_if_discovered_ids_change(self):
+        import json
+        import tempfile
+        from unittest.mock import patch
+        from fork_local_runner import renderer_browser
+        from fork_local_reports import Report
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            source = root / ".last-run.json"
+            source.write_text(json.dumps({"failedTests": ["a"*20+"-"+"b"*20]}))
+            report = Report(root, "recheck-browser", destination=root / "downloads")
+            def fake_run(label, args, cwd, env, **kwargs):
+                Path(env["PLAYWRIGHT_JSON_OUTPUT_FILE"]).write_text(json.dumps({"suites": []}))
+                return "PASS"
+            with patch("fork_local_runner.REPORT", report), patch("fork_local_runner.ROOT", root), \
+                    patch("fork_local_runner.available_port", return_value=53123), \
+                    patch("fork_local_runner.run_command", side_effect=fake_run) as run:
+                with self.assertRaises(ValueError):
+                    renderer_browser(source)
+                run.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -116,13 +116,85 @@ def regression(full):
     results = [run_command(label, cmd, cwd, env) for label, cmd, cwd in checks]
     if full:
         results.append(offline_restart())
-        browser_args = ["npm", "run", "test:e2e"]
-        browser_env = {**env, "CI": "true", "AO_E2E_PORT": str(available_port())}
-        if REPORT:
-            browser_args += ["--", "--reporter=list,json", "--output", str(REPORT.path / "browser-artifacts")]
-            browser_env["PLAYWRIGHT_JSON_OUTPUT_FILE"] = str(REPORT.path / "browser-results.json")
-        results.append(run_command("Complete renderer browser regression", browser_args, frontend, browser_env))
+        results.append(renderer_browser())
     return results
+
+
+def browser_environment():
+    # Match upstream renderer CI: build once and avoid concurrent cold Vite
+    # transforms. Keep the disposable server isolated from a running app.
+    return {**clean_env(), "CI": "true", "AO_SMOKE_BUILT": "1",
+            "AO_E2E_PORT": str(available_port())}
+
+
+def failed_browser_ids(path):
+    data = json.loads(Path(path).read_text())
+    ids = data.get("failedTests") if isinstance(data, dict) else None
+    if not isinstance(ids, list) or not ids or not all(
+            isinstance(item, str) and re.fullmatch(r"[0-9a-f]{20}-[0-9a-f]{20}", item) for item in ids):
+        raise ValueError("No valid failed Playwright test IDs; refusing to run an unfiltered suite")
+    if len(set(ids)) != len(ids):
+        raise ValueError("Duplicate failed Playwright test IDs")
+    return set(ids)
+
+
+def listed_browser_ids(path):
+    data = json.loads(Path(path).read_text())
+    if data.get("errors"):
+        raise ValueError("Playwright reported errors during test discovery")
+    def walk(suite):
+        for spec in suite.get("specs", []):
+            for _ in spec["tests"]:
+                yield spec["id"]
+        for child in suite.get("suites", []):
+            yield from walk(child)
+    ids = [item for suite in data["suites"] for item in walk(suite)]
+    if len(ids) != len(set(ids)):
+        raise ValueError("Duplicate test identities in browser selection")
+    return set(ids)
+
+
+def renderer_browser(source=None):
+    frontend = ROOT / "frontend"
+    env = browser_environment()
+    args = ["npm", "run", "test:e2e", "--", "--workers=2", "--reporter=list,json"]
+    if REPORT:
+        output = REPORT.path / "browser-artifacts"
+        args += ["--output", str(output)]
+        env["PLAYWRIGHT_JSON_OUTPUT_FILE"] = str(REPORT.path / "browser-results.json")
+    if source is not None:
+        if REPORT is None:
+            raise RuntimeError("Targeted browser recheck requires a diagnostic report")
+        source = Path(source).expanduser()
+        ids = failed_browser_ids(source)
+        REPORT.copy(source, "browser-recheck-source.json")
+        output.mkdir(parents=True, exist_ok=True)
+        (output / ".last-run.json").write_text(json.dumps(
+            {"status": "failed", "failedTests": sorted(ids)}))
+        args += ["--last-failed"]
+        # Playwright silently runs everything if its last-run file is missing
+        # or empty. Discover first, and require the exact recorded ID set.
+        listing = REPORT.path / "browser-selection.json"
+        discovery_env = {**env, "PLAYWRIGHT_JSON_OUTPUT_FILE": str(listing)}
+        status = run_command("Discover only previously failed browser tests",
+                             args + ["--list", "--reporter=json"], frontend, discovery_env, timeout=120)
+        if status != "PASS":
+            return "BLOCKED"
+        if listed_browser_ids(listing) != ids:
+            raise ValueError("Saved browser test IDs no longer match discovery; refusing to run unrelated tests")
+        REPORT.data["browser_recheck_count"] = len(ids)
+        REPORT.save()
+        print(f"Rechecking exactly {len(ids)} previously failed browser tests; no native model turns.")
+        status = run_command("Targeted renderer browser regression", args, frontend, env)
+        if status == "PASS":
+            result = REPORT.path / "browser-results.json"
+            if listed_browser_ids(result) != ids:
+                raise ValueError("Browser result does not cover the exact selected test IDs")
+            stats = json.loads(result.read_text())["stats"]
+            if stats["expected"] + stats["unexpected"] + stats["flaky"] != len(ids) or stats["skipped"]:
+                raise ValueError("Browser recheck did not execute all selected tests")
+        return status
+    return run_command("Complete renderer browser regression", args, frontend, env)
 
 
 class IsolatedDaemon:
@@ -387,7 +459,7 @@ def _automated(mode, allow_live, verifier):
     return 1 if "FAIL" in results else 2 if "BLOCKED" in results else 0
 
 
-def automated(mode, allow_live, verifier, destination=None):
+def automated(mode, allow_live, verifier, destination=None, browser_source=None):
     global REPORT
     if mode == "live" and not allow_live:
         return _automated(mode, allow_live, verifier)
@@ -407,6 +479,10 @@ def automated(mode, allow_live, verifier, destination=None):
                 code = 0 if collected else 2
                 status = "COLLECTED" if collected else "BLOCKED"
                 print(f"Existing browser artifacts collected: {collected} (no tests run)", flush=True)
+            elif mode == "recheck-browser":
+                result = renderer_browser(browser_source or ROOT / "frontend" / "test-results" / ".last-run.json")
+                code = {"PASS": 0, "FAIL": 1, "BLOCKED": 2}[result]
+                status = result
             else:
                 code = _automated(mode, allow_live, verifier)
                 status = {0: "PASS", 1: "FAIL", 2: "BLOCKED"}[code]

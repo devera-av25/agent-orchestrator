@@ -710,3 +710,39 @@ include retries and stale artifacts. Lost terminal logs cannot be recovered
 by this command, and the collected report does not certify prior test outcomes.
 An optional `--report-dir /path/to/folder` changes the parent directory for
 automated and collection reports.
+
+### Targeted browser recheck (after a failed full run)
+
+The recovered December 30 diagnostic archive contained 66 distinct browser
+cases (56 final failures, 10 flaky); 48 showed the startup loader in at least
+one failed attempt. It also exposed stale workbench/PR/titlebar fixtures. The
+full acceptance renderer command now matches CI's built-preview mode
+(`AO_SMOKE_BUILT=1`) and caps local browser workers at two, avoiding parallel
+cold Vite transformations. This is an environment correction, not evidence
+that all prior UI failures have been reproduced or fixed.
+
+After pulling the fix, **do not run the full suite again** merely to recheck
+these failures. From the fork root:
+
+```sh
+python3 scripts/fork-local-acceptance.py --recheck-browser
+```
+
+The runner reads the prior `frontend/test-results/.last-run.json`, copies it
+into a private new report and first asks Playwright to list the selected IDs.
+It refuses missing, empty, invalid, duplicated or mismatched IDs rather than
+running the entire suite. It then runs exactly the listed failed browser tests,
+with no backend suite, Vitest suite, project changes or model turns. The
+previous artifacts are untouched. For a repeat after that, point the runner
+at the preceding report's browser-artifacts/.last-run.json:
+
+```sh
+python3 scripts/fork-local-acceptance.py --recheck-browser \
+  --browser-failures-from ~/Downloads/ao-acceptance-.../browser-artifacts/.last-run.json
+```
+
+Each run produces a new diagnostic ZIP in Downloads, with discovery and browser
+results, stdout/stderr, and a machine-readable summary. A successful targeted
+recheck is not a full acceptance PASS and does not authorize live tests.
+Earlier non-browser failures cannot be reconstructed from old Playwright
+artifacts; identify those from captured stage logs before rerunning them.

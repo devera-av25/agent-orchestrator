@@ -5,6 +5,8 @@ import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
+import { mockSessionScmSummaries } from "../lib/mock-data";
+import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { canonicalPRUrl, newerPRState, noPRDetails } from "../lib/pr-display";
 import type { CloudCpPullRequestMergeAccess, CloudCpPullRequestSummary } from "../lib/cloud-cp";
 import { createRendererCloudCpClient } from "../lib/cloud-cp/renderer-client";
@@ -20,6 +22,14 @@ export const sessionScmSummaryQueryKey = (sessionId?: string, hostId?: string) =
 	sessionId ? (["session-scm-summary", hostId ?? LOCAL_HOST, sessionId] as const) : (["session-scm-summary"] as const);
 
 export async function fetchSessionScmSummary(sessionId: string, hostId?: string) {
+	// The static browser preview has no daemon. Its seeded PR details must
+	// accompany its seeded workspace rows. Do not intercept a fake bridge,
+	// remote host, or any packaged desktop request.
+	if (usesPreviewWorkspaceData && (!hostId || hostId === LOCAL_HOST)
+		&& typeof window !== "undefined" && !window.ao
+		&& Object.hasOwn(mockSessionScmSummaries, sessionId)) {
+		return { prs: mockSessionScmSummaries[sessionId], linkedPrs: [] };
+	}
 	const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/sessions/{sessionId}/pr", {
 		params: { path: { sessionId } },
 	});

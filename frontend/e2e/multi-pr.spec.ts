@@ -1,24 +1,23 @@
 import { expect, test } from "@playwright/test";
 import { openInspector } from "./support/open-inspector";
 
-// dev:web (VITE_NO_ELECTRON=1) serves lib/mock-data.ts. The api-gateway
-// workspace owns a "stacked-auth" session ("auth stack") carrying three PRs:
-// #41 open, #42 draft, #40 merged — the multi-PR-per-session case this suite
-// guards across the inspector rail.
-
+// The current preview fixture carries an active PR stack on demo-review-stack.
+// The inspector now exposes one focused card plus pills (earlier PRs are folded).
 test("the inspector rail stacks every PR a session owns, actionable-first", async ({ page }) => {
-	await page.goto("/");
-	await page.getByRole("button", { name: "Open auth stack" }).click();
-	await expect(page).toHaveURL(/sessions\/stacked-auth/);
-
+	await page.goto("/#/projects/ao-demo/sessions/demo-review-stack");
+	await expect(page.getByTestId("session-detail")).toBeVisible();
 	const inspector = await openInspector(page);
-
-	// Plural heading reflects the stack size.
-	await expect(inspector.getByText("Pull requests (3)")).toBeVisible();
-
-	// One card per PR, ordered open → draft → merged (the merged base sinks).
-	// Scope to the PR section: the Activity timeline also renders "Opened PR #n".
-	const prSection = inspector.locator("section.inspector-section", { hasText: "Pull requests (3)" });
-	const cards = prSection.locator("text=/^PR #\\d+$/");
-	await expect(cards).toHaveText(["PR #41", "PR #42", "PR #40"]);
+	const pills = inspector.getByTestId("pr-pills");
+	await expect(pills).toBeVisible();
+	const active = pills.locator("button[aria-pressed]");
+	// 320 and 319 are open, newest first; the earlier merged/closed PRs are folded.
+	await expect(active.nth(0)).toContainText("#320");
+	await expect(active.nth(1)).toContainText("#319");
+	await expect(inspector.getByTestId("pr-card")).toHaveCount(1);
+	await active.nth(1).click();
+	await expect(active.nth(1)).toHaveAttribute("aria-pressed", "true");
+	await expect(inspector.getByTestId("pr-card").getByText("PR #319", { exact: true })).toBeVisible();
+	await pills.getByTestId("pr-pills-earlier").click();
+	await expect(page.getByRole("menuitem", { name: /#321/ })).toBeVisible();
+	await expect(page.getByRole("menuitem", { name: /#317/ })).toBeVisible();
 });

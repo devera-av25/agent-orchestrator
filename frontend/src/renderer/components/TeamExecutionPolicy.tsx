@@ -46,6 +46,11 @@ export function TeamExecutionPolicy({ project, member, hint = "codex", override,
 	const catalog = useQuery({
 		queryKey:["team-execution-catalog",catalogProvider,revision,sessionId], retry:false,
 		queryFn:async()=>{
+			if(sessionId && catalogProvider===hint && hint==="codex") {
+				const {data,error}=await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/models",{params:{path:{sessionId}}});
+				if(error||!data?.models) throw new Error(t("team.routeUnavailable"));
+				return data.models.filter(m=>m.id!=="default").map(m=>({id:m.id,label:m.displayName,efforts:m.efforts}));
+			}
 			if(sessionId && catalogProvider===hint && hint!=="codex") {
 				const {data,error}=await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/config-options",{params:{path:{sessionId}}});
 				if(error||!data?.options) throw new Error(t("team.routeUnavailable"));

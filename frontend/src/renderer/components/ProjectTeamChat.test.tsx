@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { TeamExecutionPolicy } from "./TeamExecutionPolicy";
 import { ProjectTeamChat, teamChatMessages, useTeamChatComposers } from "./ProjectTeamChat";
 import type { components } from "../../api/schema";
 
@@ -462,4 +463,24 @@ it.each(["agy","codex"] as const)("uses the completed logical source instead of 
 	} else expect(payload.body.text).toBe("Recall the recommendation. Do not modify files.");
 	await waitFor(()=>expect(screen.getByLabelText("Message")).toHaveValue(""));
 	view.unmount();client.clear();
+});
+
+describe("live execution policy catalog", () => {
+	it("offers a bound Codex conversation's actual models, not the static provider catalog", async () => {
+		mocks.get.mockImplementation(async (route) => {
+			if (route.endsWith("/conversation/models")) return { data: { models: [
+				{ id: "live-only", displayName: "Live only", efforts: ["low", "high"], default: true },
+			] } };
+			return { data: { models: [{ id: "static-only", label: "Static only", efforts: ["medium"] }] } };
+		});
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const onOverride = vi.fn();
+		render(<QueryClientProvider client={client}><TeamExecutionPolicy project="p" member="d" hint="codex" sessionId="d" onOverride={onOverride}/></QueryClientProvider>);
+		fireEvent.change(screen.getByLabelText("Apply to"), { target: { value: "message" } });
+		await screen.findByRole("option", { name: "Locked · Live only" });
+		expect(screen.queryByRole("option", { name: "Locked · Static only" })).toBeNull();
+		fireEvent.change(screen.getByLabelText("Model", { exact: true }), { target: { value: "live-only" } });
+		expect(onOverride).toHaveBeenCalledWith({ model: { provider: "codex", id: "live-only" } });
+		expect(mocks.get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/models", { params: { path: { sessionId: "d" } } });
+	});
 });

@@ -475,7 +475,12 @@ def continuity_checks(project, request=call, run="001", switches=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project", help="Existing project ID, e.g. autoshorts")
+    parser.add_argument("project", nargs="?", help="Existing project ID for read-only verification, e.g. autoshorts")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--quick", action="store_true", help="Focused offline regression (no model turns)")
+    modes.add_argument("--live", action="store_true", help="Isolated live acceptance; requires --allow-live")
+    modes.add_argument("--full", action="store_true", help="Full regression; live only with --allow-live")
+    parser.add_argument("--allow-live", action="store_true", help="Authorize up to six test messages via verified device subscriptions")
     parser.add_argument("--seed-memory", action="store_true",
                         help="Append harmless test markers to the Architect's three local notes")
     parser.add_argument("--usage", action="store_true", help="Also verify the upstream local project usage report (no model turns)")
@@ -494,6 +499,15 @@ def main():
     parser.add_argument("--locked-effort")
     parser.add_argument("--locked-harness", choices=("codex", "claude-code", "agy"))
     args = parser.parse_args()
+    if args.quick or args.live or args.full:
+        if args.project or args.seed_memory or args.usage or args.routing or args.workforce or args.collaboration or args.provider_inventory or args.mixed_workflow or args.unified or args.new_project or args.execution_routing or args.continuity or args.switches or args.locked_model or args.locked_effort or args.locked_harness or args.continuity_run != "001":
+            parser.error("Automated modes do not accept existing-project verification options")
+        if args.quick and args.allow_live:
+            parser.error("--quick never runs model turns")
+        from fork_local_runner import automated
+        return automated("quick" if args.quick else "live" if args.live else "full", args.allow_live, globals())
+    if not args.project or args.allow_live:
+        parser.error("Select an automated mode or specify an existing project ID")
     if not re.fullmatch(r"[A-Z0-9]{1,16}", args.continuity_run):
         parser.error("--continuity-run must contain 1–16 uppercase letters or digits")
     if args.switches and not args.continuity:

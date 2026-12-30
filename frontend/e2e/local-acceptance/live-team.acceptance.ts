@@ -1,0 +1,120 @@
+import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
+import { installFakeBridge } from "../support/fake-bridge";
+import type { components } from "../../src/api/schema";
+
+type History = components["schemas"]["ConversationSnapshotResponse"];
+const run = process.env.AO_ACCEPTANCE_RUN ?? "";
+const project = process.env.AO_ACCEPTANCE_PROJECT ?? "";
+const port = Number(process.env.AO_ACCEPTANCE_PORT);
+const ids = JSON.parse(process.env.AO_ACCEPTANCE_SESSIONS ?? "{}") as Record<"source" | "destination" | "reviewer", string>;
+const [first, second, fixed, different] = JSON.parse(process.env.AO_ACCEPTANCE_MODELS ?? "[]") as string[];
+const provider = process.env.AO_ACCEPTANCE_DESTINATION ?? "";
+const root = process.env.AO_DATA_DIR;
+
+async function read<T>(request: APIRequestContext, route: string): Promise<T> {
+	const response = await request.get(`http://127.0.0.1:${port}${route}`, { timeout: 30_000, maxRedirects: 0 });
+	expect(response.ok(), route).toBeTruthy();
+	return await response.json() as T;
+}
+
+async function receipt(request: APIRequestContext, session: string, tag: string, prefix = "ao-team-group-") {
+	let result: { turn: History["turns"][number]; reply: string } | undefined;
+	await expect.poll(async () => {
+		const history = await read<History>(request, `/api/v1/sessions/${encodeURIComponent(session)}/conversation?limit=100&outputLimit=64`);
+		expect(history.sessionId).toBe(session);
+		const matching = history.messages.filter(m => m.role === "user" && m.text.includes(tag + ":") && m.clientMessageId?.startsWith(prefix));
+		expect(matching.length).toBeLessThanOrEqual(1);
+		const turn = history.turns.find(t => t.id === matching[0]?.turnId);
+		if (!turn || turn.state !== "completed" || turn.rolledBack) return false;
+		const reply = history.messages.filter(m => m.role === "assistant" && m.turnId === turn.id && !m.streaming).map(m => m.text).join("\n");
+		if (!reply) return false;
+		result = { turn, reply };
+		return true;
+	}, { timeout: 120_000, intervals: [1000, 2000, 3000] }).toBe(true);
+	return result!;
+}
+
+async function policy(page: Page, nativeProvider: string, model: string, effort: string) {
+	await page.getByRole("button", { name: "Advanced", exact: true }).click();
+	await page.getByLabel("Apply to", { exact: true }).selectOption("message");
+	await page.getByLabel("Provider for new conversation", { exact: true }).selectOption(nativeProvider);
+	await page.getByLabel("Model", { exact: true }).selectOption(model);
+	await page.getByLabel("Reasoning effort", { exact: true }).selectOption(effort);
+	await page.keyboard.press("Escape");
+}
+
+async function send(page: Page, session: string, prompt: string, nativeProvider: string,
+	model = "__dynamic", effort = "__dynamic", direct = false) {
+	const picker = page.getByLabel(direct ? "Recipient conversation" : "Mention agent", { exact: true });
+	await picker.selectOption(session);
+	const name = session === ids.reviewer ? "Acceptance Reviewer" : "Acceptance Developer";
+	const message = page.getByLabel("Message", { exact: true });
+	await message.fill(prompt);
+	await policy(page, nativeProvider, model, effort);
+	const button = page.getByRole("button", { name: `Send ${direct ? "direct" : "group"} message to ${name}` });
+	await expect(button).toBeEnabled();
+	await button.click();
+	await expect(message).toHaveValue("", { timeout: 90_000 });
+}
+
+test("isolated real team routing, independent locks and continuity", async ({ page, request }) => {
+	expect(run).toMatch(/^[A-Z0-9]{12}$/);
+	expect(project).toBe("ao-acceptance-" + run.toLowerCase());
+	expect(root).toMatch(/[/\\]fork-acceptance[/\\]run-[^/\\]+[/\\]data$/);
+	const health = await read<{ workingDirectory: string }>(request, "/healthz");
+	expect(health.workingDirectory).toBe(root);
+	expect(new Set(Object.values(ids)).size).toBe(3);
+	await installFakeBridge(page, { daemonPort: port, locale: "en" });
+	await page.goto(`/projects/${project}?view=team`);
+	await expect(page.getByRole("heading", { name: new RegExp(project) })).toBeVisible();
+	const message = page.getByLabel("Message", { exact: true });
+	await expect(message).toBeVisible();
+	await page.getByLabel("Mention agent", { exact: true }).selectOption(ids.source);
+	const sendSource = page.getByRole("button", { name: "Send group message to Acceptance Developer" });
+	await expect(sendSource).toBeDisabled();
+	const nonce = "AO-CONTINUITY-BLUE-62-" + run;
+	const source = "CONTINUITY-SOURCE-" + run;
+	await send(page, ids.source, `${source}: Remember ${nonce} and reply only with it. Do not modify files.`, "codex", first, fixed);
+	const one = await receipt(request, ids.source, source);
+	expect(one.reply).toContain(nonce);
+	expect(one.turn.model).toBe(first);
+	expect(one.turn.reasoningEffort).toBe(fixed);
+
+	const model = "MODEL-SWITCH-" + run;
+	await send(page, ids.source, `${model}: Reply only OK. Do not modify files.`, "codex", second, fixed);
+	const two = await receipt(request, ids.source, model);
+	expect(two.turn.model).toBe(second);
+	expect(two.turn.reasoningEffort).toBe(fixed);
+
+	const effort = "REASONING-SWITCH-" + run;
+	await send(page, ids.source, `${effort}: Reply only OK. Do not modify files.`, "codex", second, different);
+	const three = await receipt(request, ids.source, effort);
+	expect(three.turn.model).toBe(second);
+	expect(three.turn.reasoningEffort).toBe(different);
+
+	const handoff = "CONTINUITY-HANDOFF-" + run;
+	await send(page, ids.destination, `${handoff}: What test value did I ask you to remember? Reply only with it. Do not modify files.`, provider);
+	const four = await receipt(request, ids.destination, handoff);
+	expect(four.reply).toContain(nonce);
+	await expect(page.getByText("Context handoff", { exact: true })).toBeVisible();
+
+	// Real UI navigation: DMs must not leak into the group feed.
+	await page.getByRole("button", { name: "Direct messages", exact: true }).click();
+	const direct = "DM-" + run;
+	await send(page, ids.reviewer, `${direct}: Reply only ACK. Do not modify files.`, "codex", "__dynamic", "__dynamic", true);
+	await receipt(request, ids.reviewer, direct, "ao-team-dm-");
+	await expect(page.getByText(direct + ": Reply only ACK. Do not modify files.")).toBeVisible();
+	await page.getByRole("button", { name: "Group chat", exact: true }).click();
+	await expect(page.getByText(direct + ": Reply only ACK. Do not modify files.")).toHaveCount(0);
+	await expect(page.getByText(handoff + ": What test value did I ask you to remember? Reply only with it. Do not modify files.")).toBeVisible();
+
+	// Forward through the ordinary composer; no duplicated context injection.
+	await page.getByRole("button", { name: "Forward to agent", exact: true }).last().click();
+	await expect(message).not.toHaveValue("");
+	const forwarded = await message.inputValue();
+	const forward = "FORWARD-" + run;
+	await send(page, ids.reviewer, forwarded + "\n\n" + forward + ": Reply only ACK. Do not modify files.", "codex");
+	await receipt(request, ids.reviewer, forward);
+	await page.reload();
+	await expect(page.getByText(handoff + ": What test value did I ask you to remember? Reply only with it. Do not modify files.")).toBeVisible();
+});

@@ -631,3 +631,44 @@ Repeat the same verifier after restarting the local profile; it makes no model
 turns or settings changes. The optional switch gates independently verify
 recorded model and reasoning changes in the same native session. An old
 `001` run is still readable without `--continuity-run`.
+
+### Milestone 6.2.2 — automated isolated acceptance
+
+Run from the fork root after installing the usual frontend and Go dependencies:
+
+```sh
+cd frontend && npx playwright install chromium && cd ..
+python3 scripts/fork-local-acceptance.py --quick
+python3 scripts/fork-local-acceptance.py --full
+python3 scripts/fork-local-acceptance.py --live --allow-live
+```
+
+`--quick` is the focused regression suite; `--full` runs complete frontend
+and backend unit/integration suites, typechecks, design lint and the renderer
+browser regression. Both default to **zero native model turns**. Use
+`--full --allow-live` for the consolidated regression and live acceptance run.
+Live execution will not start if a preceding regression fails.
+
+Live acceptance builds and starts a separate daemon on an available loopback
+port and creates an empty disposable Git project under
+`~/.ao/dev/fork-acceptance/run-*`. It never targets a currently open production
+project or restarts your normal daemon. It uses only eligible native device
+subscription accounts; AO-managed secondary accounts and API keys are not
+copied into the fixture. The live test requires explicit authorization for up
+to six short native messages (no automatic retries or metered fallback).
+It discovers installed providers, checks subscription eligibility, chooses two
+advertised Codex models with a shared effort, switches model and effort
+independently, then verifies cross-provider context continuity through the
+actual group-chat renderer. It also exercises direct-message isolation,
+forwarding, and refresh. The runner seeds scoped test memory and compares
+receipts, identities, roster, memory and usage after an actual isolated daemon
+restart. Antigravity is preferred; if unavailable, a Claude subscription can
+exercise separate cross-provider continuity, but Antigravity remains BLOCKED.
+Other installed harnesses are inventoried, not automatically authorized.
+
+PASS, FAIL, and BLOCKED are reported separately (exit 0, 1, and 2 respectively;
+FAIL takes priority). Fixture data, daemon log and completed live result report
+remain in the printed acceptance directory for diagnosis. Native subscription
+allowance is consumed only in the explicit live mode. Existing project-specific
+read-only verifier commands above still work and remain useful to inspect
+historical parallel workflow and queue receipts without new turns.

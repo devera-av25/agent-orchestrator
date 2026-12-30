@@ -243,5 +243,42 @@ class AcceptanceTest(unittest.TestCase):
         source_rows[2] = ("MODEL-SWITCH-002: acknowledge","mini","medium")
         self.assertFalse(dict(acceptance.continuity_checks("p",request,run="002",switches=True))["Continuity: same-session model switch with reasoning fixed"])
 
+class RunnerTest(unittest.TestCase):
+    def test_discovery_never_accepts_metered_or_unverified_accounts(self):
+        from fork_local_runner import eligible
+        base = {"id": "device-codex", "provider": "codex", "device": True, "kind": "subscription",
+                "loggedIn": True, "signedIn": True}
+        self.assertTrue(eligible(base, "codex"))
+        for changes in ({"kind": "api_key"}, {"kind": "metered"}, {"device": False}, {"signedIn": False},
+                        {"problem": "unknown"}, {"limits": {"extraUsage": {"enabled": True}}},
+                        {"limits": {"windows": [{"usedPercent": 100}]}}):
+            self.assertFalse(eligible({**base, **changes}, "codex"))
+        self.assertFalse(eligible(base, "agy"))
+
+    def test_independent_model_and_effort_selection_uses_live_intersection(self):
+        from fork_local_runner import model_pair
+        models = [{"id": "default", "efforts": ["low", "high"]},
+                  {"id": "a", "efforts": ["low", "high"]},
+                  {"id": "b", "efforts": ["low", "medium"]},
+                  {"id": "disabled", "efforts": ["high", "medium"]}]
+        self.assertEqual(model_pair(models, ["disabled"]), ("a", "b", "low", "medium"))
+        with self.assertRaises(RuntimeError):
+            model_pair(models, ["a", "disabled"])
+
+    def test_live_requires_explicit_consent(self):
+        from fork_local_runner import automated
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(automated("live", False, {}), 2)
+
+    def test_environment_clears_profile_and_api_credentials(self):
+        from fork_local_runner import clean_env
+        from unittest.mock import patch
+        with patch.dict("os.environ", {"AO_DATA_DIR": "/real", "VITE_AO_API_BASE_URL": "http://example.invalid",
+                                       "OPENAI_API_KEY": "test", "OPENAI_BASE_URL": "test", "GH_TOKEN": "test"}):
+            env = clean_env()
+        for key in ("AO_DATA_DIR", "VITE_AO_API_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "GH_TOKEN"):
+            self.assertNotIn(key, env)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import type { WorkforceMember } from "../lib/workforce-routing";
+import { TeamExecutionPolicy } from "./TeamExecutionPolicy";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
@@ -44,6 +45,7 @@ export function GlobalWorkforce() {
 			<label className="text-sm">{t("team.name")}<Input maxLength={64} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>
 			<label className="text-sm">{t("team.role")}<Input maxLength={128} value={draft.role} onChange={e=>setDraft({...draft,role:e.target.value})}/></label>
 			<label className="text-sm">{t("settings.project.instructions")}<Textarea maxLength={4000} value={draft.instructions??""} onChange={e=>setDraft({...draft,instructions:e.target.value})}/></label>
+			{members.some(m=>m.id===draft.id)?<TeamExecutionPolicy key={draft.id} project="" member={draft.id} disabled={pending}/>:null}
 			<div className="flex gap-2"><Button disabled={pending||!draft.name.trim()||!draft.role.trim()} onClick={()=>void save({...draft,name:draft.name.trim(),role:draft.role.trim()})}>{t("team.save")}</Button>
 			{members.some(m=>m.id===draft.id) ? <Button variant="secondary" disabled={pending} onClick={()=>void save({...draft,archived:!draft.archived})}>{t(draft.archived?"team.restore":"team.archive")}</Button>:null}</div>
 		</div>:null}

@@ -1,5 +1,6 @@
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorMessage } from "./api-client";
+import { applyExecutionRoute, chooseExecutionAccount, effectiveExecutionPolicy, policyProvider, type ExecutionPolicy } from "./execution-routing";
 import { safeTeamSettings } from "./team-routing";
 import { nativeSubscription, subscriptionAccount, subscriptionBindingAllowed, teamHarnessForProvider, teamProviderForHarness, type WorkforceMember } from "./workforce-routing";
 
@@ -20,7 +21,7 @@ export function workflowSessionEligible(s: Session, project: string, mixed: bool
 
 /** Called only after explicit Start. No model messages, retries of model turns,
  * account fallback, or mutation of another project's roster. */
-export async function initializeWorkflow(projectId: string, participants: WorkflowParticipant[], runId: string, mixed: boolean, onProject: (project: components["schemas"]["Project"]) => void, launchIds: string[]) {
+export async function initializeWorkflow(projectId: string, participants: WorkflowParticipant[], runId: string, mixed: boolean, onProject: (project: components["schemas"]["Project"]) => void, launchIds: string[], goal?: string, disabledModels?: Record<string,string[]>) {
 	const fail = (message: string): never => { throw new Error(message); };
 	if (participants.length < 2 || participants.length > 6 || (mixed && participants.length < 3) || new Set(participants.map(p => p.member.id)).size !== participants.length || launchIds.length !== participants.length) fail("Choose two to six distinct identities (at least three for implementation).");
 	const [project, accounts, listed] = await Promise.all([
@@ -35,18 +36,21 @@ export async function initializeWorkflow(projectId: string, participants: Workfl
 	const roster = [...(p.config?.teamMembers ?? [])];
 	const plans = participants.map((participant, stage) => {
 		const allowMixed = stage === 1 && mixed;
+		const policy: ExecutionPolicy = goal===undefined ? {} : effectiveExecutionPolicy(projectId,participant.member.id);
+		const locked = policyProvider(policy);
 		const existing = roster.find(m => m.id === participant.member.id);
 		if (existing?.archived || (!existing && roster.some(m => m.name.toLowerCase() === participant.member.name.toLowerCase()))) fail("Project identity changed. Refresh the plan.");
 		if (!existing) roster.push(participant.member);
 		if (participant.session) {
 			const session = sessionList.find(s => s.id === participant.session?.id);
 			if (!session || session.teamMemberId !== participant.member.id || !workflowSessionEligible(session,projectId,allowMixed)) throw new Error("Selected conversation no longer eligible.");
-			return {session, member:participant.member, account:undefined};
+			if (locked && teamProviderForHarness(session.harness)!==locked) fail("Locked provider requires a matching native conversation.");
+			return {session, member:participant.member, account:undefined, policy};
 		}
 		const eligible = workflowAccounts(accountList, allowMixed);
-		const account = participant.accountId ? eligible.find(a => a.id === participant.accountId) : defaultWorkflowAccount(eligible);
+		const account = chooseExecutionAccount(eligible,policy,undefined,participant.accountId);
 		if (!account) throw new Error("A verified subscription account is required for each new conversation.");
-		return {session:undefined, member:participant.member, account};
+		return {session:undefined, member:participant.member, account, policy};
 	});
 	if (roster.length > 32) fail("Project team capacity exceeded.");
 	if (roster.length !== (p.config?.teamMembers ?? []).length) {
@@ -95,6 +99,7 @@ export async function initializeWorkflow(projectId: string, participants: Workfl
 		const bound = await apiClient.GET("/api/v1/sessions",{params:{query:{project:projectId,kind:"worker"}}});
 		const actual = bound.data?.sessions.find(s=>s.id===id);
 		if (bound.error || !actual || actual.teamMemberId !== plan.member.id || actual.harness !== teamHarnessForProvider(provider) || !workflowSessionEligible(actual,projectId,stage===1&&mixed)) throw new Error("Initialized conversation belongs to an unexpected project or identity.");
+		if(goal!==undefined) await applyExecutionRoute(id,provider,goal,plan.policy,ready,disabledModels?.[teamHarnessForProvider(provider)]??[]);
 		ids.push(id);
 	}
 	return {id:runId, architect:ids[0],developer:ids[1],reviewer:ids[ids.length-1], ...(ids.length!==3 ? {participants:ids} : {})};

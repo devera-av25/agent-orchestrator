@@ -419,3 +419,66 @@ An explicit collaboration preview can still be reviewed before approval.
 After updating, revisit the existing completed run and open both popovers;
 close them and verify the transcript and draft remain. Switch to Direct messages
 and back; no model turn is needed. Repeat the unified acceptance command above.
+
+## Milestones 6.0–6.1: desktop execution policy
+
+The global workforce defines identities; the project conversation is still the
+native session bound to that identity. Open **Advanced → Execution policy** in
+the group/DM composer, or edit a saved identity in **AI workforce**. Provider,
+model, and effort each have a Dynamic or Locked choice. A model ID is scoped to
+its provider. A lock that cannot be fulfilled is an error, not permission to
+pick a different model. Project policies override the global identity default;
+Reset / inherit removes the scoped policy. This-message-only preferences are
+cleared on successful send. Desktop preferences persist in the renderer's
+local storage, not in the daemon workforce registry; they are not synchronized
+to headless/mobile clients or a different desktop profile.
+
+Dynamic model/effort uses advertised native catalogs, skips disabled models,
+prefers a lightweight advertised family for short tasks, and chooses stronger
+default/non-lightweight models for complex tasks. This is a local heuristic,
+not a benchmark or a prediction of billed tokens. Models without advertised
+reasoning controls keep native defaults. Existing provider bindings remain
+unchanged; new conversations select verified eligible subscriptions, ranked by
+reported quota headroom. Codex, Claude Code and Antigravity are the verified
+team execution adapters. Other installed or advisory-authorized harnesses
+(including DeepSeek) remain visible in inventory but are not automatically
+routed until account/billing and permission semantics are verified. Read-only
+workflow stages remain Codex-only. A locked incompatible provider needs a new
+explicitly selected conversation; cross-provider context migration is a later
+milestone. No paid fallback. A busy conversation may queue only if its
+current route satisfies the request; changing settings while a turn or queue
+is active is refused, leaving the draft available.
+
+### Local acceptance (no automatic model turns)
+
+1. Restart the fork with the normal isolated launcher. In an existing project
+   with a completed unified workflow, select one existing Codex identity in
+   Group chat. Open Advanced → Execution policy and set all three to Dynamic.
+2. Send exactly once: `EXEC-DYNAMIC-SIMPLE-001: Say hello in one sentence. Do not modify files.`
+   Wait for its completed response; inspect the model and effort on its receipt.
+3. With the same identity send exactly once:
+   `EXEC-DYNAMIC-COMPLEX-001: Review the architecture and identify one regression risk. Do not modify files.`
+   Wait for completion. Differences depend on advertised choices, not a
+   guaranteed specific model. Do not reuse the marker on retry.
+4. Lock both model and reasoning to supported explicit choices (provider may
+   remain Dynamic or be locked to Codex). Send once:
+   `EXEC-LOCKED-001: Say hello in one sentence. Do not modify files.`
+   Record the actual model ID and effort, then restart and verify both locks
+   remain selected. Reset / inherit after validation if desired.
+5. Run the consolidated read-only checks with the exact selected values:
+
+```sh
+python3 scripts/fork-local-acceptance.py slap-rush --unified --usage --workforce \
+  --provider-inventory --execution-routing --locked-harness codex \
+  --locked-model 'ACTUAL_MODEL_ID' --locked-effort 'ACTUAL_EFFORT'
+```
+
+The script verifies three unique completed receipts, identity continuity for
+both Dynamic requests, recorded routes, and exact locked native settings.
+It reads at most 100 recent messages per conversation; run promptly after
+the markers. For manual multi-provider verification, select an explicit
+**New native conversation** of the same identity, lock a verified provider
+with an eligible subscription, choose its advertised model and effort, and
+confirm that the new chat is attributed to that identity and provider without
+moving its prior conversation. For a provider with no effort option, leave
+reasoning Dynamic. Do not use metered/API-key credentials in this test.

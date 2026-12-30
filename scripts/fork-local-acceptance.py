@@ -371,6 +371,40 @@ def verify(project, seed=False, request=call, usage=False, routing=False, workfo
     return print_checks(checks)
 
 
+def execution_checks(project, expected_model, expected_effort, expected_provider, request=call):
+    """Validate real completed turns, never send or resume anything."""
+    sessions = request("/sessions?" + urlencode({"project": project, "kind": "worker"}))["sessions"]
+    markers = ("EXEC-DYNAMIC-SIMPLE-001", "EXEC-DYNAMIC-COMPLEX-001", "EXEC-LOCKED-001")
+    found = {marker: [] for marker in markers}
+    for session in sessions:
+        if not session.get("teamMemberId") or session.get("projectId") != project:
+            continue
+        history = request(session_route(session["id"], "/conversation?limit=100&outputLimit=64"))
+        turns = {t["id"]: t for t in history.get("turns", [])}
+        for message in history.get("messages", []):
+            if message.get("role") != "user" or not message.get("clientMessageId", "").startswith(("ao-team-group-", "ao-team-dm-")):
+                continue
+            for marker in markers:
+                if message.get("text", "").startswith(marker + ":"):
+                    found[marker].append((session, turns.get(message.get("turnId"), {})))
+    for marker, rows in found.items():
+        ok = len(rows) == 1 and rows[0][1].get("state") == "completed"
+        yield f"Execution: {marker} unique completed native receipt", ok
+        if ok:
+            session, turn = rows[0]
+            print(f"{marker}: {session['id']} / {session.get('harness')} / {turn.get('model')} / {turn.get('reasoningEffort')}")
+    pair = [found[m][0] for m in markers[:2] if len(found[m]) == 1]
+    yield "Execution: same logical agent for dynamic requests", len(pair) == 2 and pair[0][0]["teamMemberId"] == pair[1][0]["teamMemberId"]
+    yield "Execution: dynamic routes recorded", len(pair) == 2 and all(t.get("model") and t.get("state") == "completed" for _, t in pair)
+    locked = found[markers[2]]
+    yield "Execution: locked provider, model and reasoning exactly recorded", (
+        len(locked) == 1 and locked[0][0].get("harness") == expected_provider
+        and locked[0][1].get("model") == expected_model
+        and (locked[0][1].get("reasoningEffort") or "") == expected_effort
+        and locked[0][1].get("state") == "completed")
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", help="Existing project ID, e.g. autoshorts")
@@ -384,7 +418,13 @@ def main():
     parser.add_argument("--mixed-workflow", action="store_true", help="Standalone check of a completed mixed-provider implementation workflow")
     parser.add_argument("--unified", action="store_true", help="Verify the current project’s latest bounded collaboration without historical fixtures")
     parser.add_argument("--new-project", help="Also verify a fresh project with a completed NEW-PROJECT-TEST-001 read-only workflow")
+    parser.add_argument("--execution-routing", action="store_true", help="Verify three tagged native execution receipts; use with --unified")
+    parser.add_argument("--locked-model")
+    parser.add_argument("--locked-effort")
+    parser.add_argument("--locked-harness", choices=("codex", "claude-code", "agy"))
     args = parser.parse_args()
+    if args.execution_routing and (not args.unified or not args.locked_model or args.locked_effort is None or not args.locked_harness):
+        parser.error("--execution-routing requires --unified, --locked-model, --locked-effort and --locked-harness")
     try:
         if args.unified:
             checks = list(unified_checks(args.project))
@@ -394,6 +434,8 @@ def main():
                 checks += list(workforce_checks(call))
             if args.provider_inventory:
                 checks += list(provider_inventory_checks(call))
+            if args.execution_routing:
+                checks += list(execution_checks(args.project, args.locked_model, args.locked_effort, args.locked_harness))
             return 0 if print_checks(checks) else 1
         if args.mixed_workflow:
             return 0 if print_checks(mixed_workflow_checks(args.project)) else 1

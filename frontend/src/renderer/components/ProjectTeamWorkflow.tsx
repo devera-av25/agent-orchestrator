@@ -6,6 +6,8 @@ import type { components } from "../../api/schema";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { useSettings } from "../hooks/useSettings";
+import { chooseExecutionAccount, effectiveExecutionPolicy } from "../lib/execution-routing";
 import { recommendCollaborationTeam, recommendWorkflowTeam } from "../lib/workforce-routing";
 import { useWorkforce } from "./GlobalWorkforce";
 import { defaultWorkflowAccount, initializeWorkflow, workflowAccounts, workflowSessionEligible, type WorkflowParticipant } from "../lib/team-workflow-initialization";
@@ -20,6 +22,7 @@ export function ProjectTeamWorkflow({ project, sessions, initialGoal = "", inlin
 	const { t } = useTranslation();
 	const client = useQueryClient();
 	const workforce = useWorkforce();
+	const preferences = useSettings();
 	const [goal, setGoal] = useState(initialGoal);
 	const [implement, setImplement] = useState(false);
 	const [parallel, setParallel] = useState(Boolean(initialGoal));
@@ -41,7 +44,9 @@ export function ProjectTeamWorkflow({ project, sessions, initialGoal = "", inlin
 		const session = active.find(s=>s.id===value && (s.harness==="codex" || (i===1&&implement&&!parallel)));
 		const member = identities.find(m=>m.id===(session?.teamMemberId ?? (value.startsWith("member:")?value.slice(7):"")));
 		const eligible = workflowAccounts(accounts.data??[],i===1&&implement&&!parallel);
-		const accountId = session ? undefined : accountOverrides[i] || defaultWorkflowAccount(eligible)?.id;
+		let accountId: string|undefined;
+		try {accountId = session ? undefined : chooseExecutionAccount(eligible,member?effectiveExecutionPolicy(project.id,member.id):{},undefined,accountOverrides[i]||undefined)?.id;}
+		catch {return undefined;}
 		return member && (session || eligible.some(a=>a.id===accountId)) ? {member,session,accountId} : undefined;
 	});
 	const [pending, setPending] = useState(false);
@@ -101,7 +106,8 @@ export function ProjectTeamWorkflow({ project, sessions, initialGoal = "", inlin
 				}
 				initialization.current ??= {id:crypto.randomUUID(),launchIds:Array.from({length:values.length},()=>crypto.randomUUID()),participants:participants.filter((p):p is NonNullable<typeof p>=>Boolean(p))};
 				const init = initialization.current;
-				const bound = await initializeWorkflow(project.id,init.participants,init.id,implement&&!parallel,p=>client.setQueryData(["project",p.id],p),init.launchIds);
+				if (!preferences.settings || preferences.error) throw new Error(t("team.routeUnavailable"));
+				const bound = await initializeWorkflow(project.id,init.participants,init.id,implement&&!parallel,p=>client.setQueryData(["project",p.id],p),init.launchIds,task.trim(),Object.fromEntries(Object.entries(preferences.settings?.harnessDefaults??{}).map(([h,v])=>[h,v.disabledModels??[]])));
 				request.current = {...bound,goal:task.trim(),implement,...(parallel?{parallel:true}:{})};
 			}
 			const { data, error } = await apiClient.POST("/api/v1/projects/{id}/team-workflow", { params: { path: { id: project.id } }, body:request.current });

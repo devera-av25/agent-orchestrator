@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ProjectTeamWorkflow } from "./ProjectTeamWorkflow";
 import type { components } from "../../api/schema";
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
-vi.mock("../lib/api-client", async (original) => ({ ...await original<typeof import("../lib/api-client")>(), apiClient: { GET: mocks.get, POST: mocks.post, PUT: mocks.put } }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn() }));
+vi.mock("../lib/api-client", async (original) => ({ ...await original<typeof import("../lib/api-client")>(), apiClient: { GET: mocks.get, POST: mocks.post, PUT: mocks.put, PATCH: mocks.patch } }));
 
 describe("team knowledge probe", () => {
 
@@ -13,6 +13,7 @@ describe("team knowledge probe", () => {
   const members = ["Architect","Developer","QA Engineer","Database Engineer","Security Engineer","Frontend Developer"].map((role,i)=>({id:"m"+i,name:"AI "+role,role}));
   const project = {id:"p2",config:{teamMembers:[]}} as components["schemas"]["Project"];
   const sessions: Record<string,unknown>[]=[];
+  const nativeSettings={approvalMode:"accept-edits",model:"native",reasoningEffort:"high"};
   mocks.get.mockReset(); mocks.post.mockReset(); mocks.put.mockReset();
   mocks.get.mockImplementation(async(route,options)=>{
    if(route.endsWith("/team-workflow"))return {data:{state:"idle",turnIds:[]}};
@@ -20,7 +21,9 @@ describe("team knowledge probe", () => {
    if(route.endsWith("/agents/accounts"))return {data:{accounts:[{id:"c",provider:"codex",kind:"subscription",loggedIn:true,signedIn:true,default:true}]}};
    if(route==="/api/v1/projects/{id}")return {data:{status:"ok",project}};
    if(route==="/api/v1/sessions")return {data:{sessions}};
-   if(route.endsWith("/conversation"))return {data:{sessionId:options.params.path.sessionId,controller:"ready",settings:{approvalMode:"accept-edits"}}};
+   if(route.endsWith("/conversation"))return {data:{sessionId:options.params.path.sessionId,controller:"ready",settings:nativeSettings}};
+   if(route.endsWith("/conversation/models"))return {data:{selected:nativeSettings,models:[{id:"native",default:true,efforts:["high"]}]}};
+   if(route.endsWith("/settings"))return {data:{harnessDefaults:{}}};
    if(route.includes("/accounts/sessions/"))return {data:{codex:"c"}};
    throw Error(route);
   });

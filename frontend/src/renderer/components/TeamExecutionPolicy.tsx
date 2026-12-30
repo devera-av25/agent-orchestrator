@@ -2,14 +2,14 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiClient } from "../lib/api-client";
-import { clearExecutionPolicy, effectiveExecutionPolicy, readExecutionPolicy, saveExecutionPolicy, readWorkforceExecutionPolicy, saveWorkforceExecutionPolicy, mergeExecutionPolicies, type ExecutionPolicy, type ExecutionPolicyOverride } from "../lib/execution-routing";
+import { clearExecutionPolicy, effectiveExecutionPolicy, readExecutionPolicy, saveExecutionPolicy, readWorkforceExecutionPolicy, saveWorkforceExecutionPolicy, mergeExecutionPolicies, providerConfigModels, type ExecutionPolicy, type ExecutionPolicyOverride } from "../lib/execution-routing";
 import { teamHarnessForProvider, type TeamProvider } from "../lib/workforce-routing";
 import { Button } from "./ui/button";
 
 /** Small editor mounted only in Advanced or the workforce identity editor. */
-export function TeamExecutionPolicy({ project, member, hint = "codex", override, onOverride, onChange, disabled, workforce = false }: {
+export function TeamExecutionPolicy({ project, member, hint = "codex", override, onOverride, onChange, disabled, workforce = false, sessionId }: {
 	project: string; member: string; hint?: TeamProvider; override?: ExecutionPolicyOverride;
-	onOverride?: (policy?: ExecutionPolicyOverride) => void; onChange?: () => void; disabled?: boolean; workforce?: boolean;
+	onOverride?: (policy?: ExecutionPolicyOverride) => void; onChange?: () => void; disabled?: boolean; workforce?: boolean; sessionId?: string;
 }) {
 	const {t} = useTranslation();
 	const [scope,setScope] = useState(project ? "project" : "global");
@@ -44,8 +44,13 @@ export function TeamExecutionPolicy({ project, member, hint = "codex", override,
 		<option value={dynamic}>{t("team.executionDynamic")}</option>
 	</>;
 	const catalog = useQuery({
-		queryKey:["team-execution-catalog",catalogProvider,revision], retry:false,
+		queryKey:["team-execution-catalog",catalogProvider,revision,sessionId], retry:false,
 		queryFn:async()=>{
+			if(sessionId && catalogProvider===hint && hint!=="codex") {
+				const {data,error}=await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/config-options",{params:{path:{sessionId}}});
+				if(error||!data?.options) throw new Error(t("team.routeUnavailable"));
+				return providerConfigModels(data.options).filter(m=>m.id!=="default").map(m=>({id:m.id,label:m.displayName,efforts:m.efforts}));
+			}
 			const {data,error} = await apiClient.GET("/api/v1/agents/{agent}/models",{params:{path:{agent:teamHarnessForProvider(catalogProvider)},query:{catalogOnly:true}}});
 			if(error||!data)throw new Error(t("team.routeUnavailable"));
 			return data.models.filter(m=>!m.unavailableReason&&m.id!=="default");

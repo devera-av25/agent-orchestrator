@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { components } from "../../api/schema";
-import { chooseHandoffAccount, continuityText, originalTeamText, CONTINUITY_MARKER } from "./team-continuity";
+import { chooseHandoffAccount, continuityText, latestContinuitySource, originalTeamText, CONTINUITY_MARKER } from "./team-continuity";
 import type { NativeTeamModel } from "./team-routing";
 import type { TeamProvider } from "./workforce-routing";
 
@@ -25,6 +25,14 @@ describe("provider continuity",()=>{
 		for(const banned of ["private","failed","rolled back","old envelope","streaming secret"]) expect(wire).not.toContain(banned);
 		const dm=continuityText("Read-only follow-up",source,history,"p","m",false);
 		expect(dm).toContain("private result");expect(dm).not.toContain("public result");
+	});
+	it("chooses the actual latest completed same-channel exchange, not an empty newer runtime",()=>{
+		const empty={...source,id:"empty",harness:"agy",updatedAt:"2026-12-30T10:00:00Z"};
+		const emptyHistory={...history,sessionId:"empty",messages:[],turns:[]};
+		const histories=new Map([[source.id,history],[empty.id,emptyHistory]]);
+		expect(latestContinuitySource([empty,source],histories,"p","m",true)?.session.id).toBe("s");
+		expect(continuityText("Read-only",empty,emptyHistory,"p","m",true)).toBe("Read-only");
+		expect(latestContinuitySource([empty,{...source,projectId:"other"}],histories,"p","m",true)).toBeUndefined();
 	});
 	it("rejects foreign, cloud, queued and running sources",()=>{
 		for(const s of [{...source,projectId:"other"},{...source,teamMemberId:"other"},{...source,cloudOrigin:{}} as Session]) expect(()=>continuityText("Read-only",s,history,"p","m",true)).toThrow();

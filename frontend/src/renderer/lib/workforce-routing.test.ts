@@ -37,8 +37,9 @@ describe("local workforce routing",()=>{
 		expect(subscriptionAccount({...account,provider:"claude"})).toBe(true);
   expect(subscriptionAccount({...account,provider:"agy"})).toBe(true);
   expect(teamProviderForHarness("deepseek-harness")).toBeUndefined();
-  expect(subscriptionAccount({...account,limits:{windows:[],extraUsage:{enabled:true}}} as typeof account)).toBe(false);
-  expect(subscriptionAccount({...account,limits:{windows:[{usedPercent:100}]}} as typeof account)).toBe(false);
+  expect(teamProviderForHarness(undefined)).toBeUndefined();
+  expect(subscriptionAccount({...account,limits:{fetchedAt:"2026-01-01T00:00:00Z",windows:[],extraUsage:{enabled:true}}} as typeof account)).toBe(false);
+  expect(subscriptionAccount({...account,limits:{fetchedAt:"2026-01-01T00:00:00Z",windows:[{id:"quota",label:"Quota",usedPercent:100}]}} as typeof account)).toBe(false);
         expect(subscriptionAccount({...account,provider:"claude",kind:"metered"})).toBe(false);
 		expect(subscriptionAccount({...account,problemKind:"rate_limited"})).toBe(false);
 		const snapshot={account:{authenticationState:"authenticated",authMode:"chatgpt"}} as components["schemas"]["ConversationSnapshotResponse"];

@@ -50,7 +50,7 @@ export function recommendRecipient(draft: string, candidates: Candidate[], previ
 }
 
 export type TeamProvider = "codex" | "claude" | "agy";
-export function teamProviderForHarness(harness: string): TeamProvider | undefined {
+export function teamProviderForHarness(harness: string | undefined): TeamProvider | undefined {
 	return harness === "codex" ? "codex" : harness === "claude-code" ? "claude" : harness === "agy" ? "agy" : undefined;
 }
 export function teamHarnessForProvider(provider: TeamProvider): "codex" | "claude-code" | "agy" { return provider === "claude" ? "claude-code" : provider; }

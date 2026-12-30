@@ -266,6 +266,7 @@ it.each(["codex","claude","agy"] as const)("binds a dormant global identity usin
 		if(route==="/api/v1/agents/accounts")return {data:{accounts:[{id:"paid",provider:"codex",kind:"api_key",default:true,signedIn:true,loggedIn:true},{id:"sub",provider,kind:"subscription",default:false,signedIn:true,loggedIn:true}]}};
 		if(route==="/api/v1/agents/accounts/sessions/{sessionId}")return {data:{[provider]:"sub"}};
 		if(route==="/api/v1/projects/{id}")return {data:{status:"ok",project}};
+		if(route.endsWith("/conversation/config-options"))return {data:{options:[{id:"model",type:"select",currentValue:"native",choices:[{value:"native",name:"Native"}]},{id:"thinking_level",category:"thought_level",type:"select",currentValue:"high",choices:[{value:"high",name:"High"}]}]}};
 		if(route.endsWith("/conversation/models"))return {data:{selected:settings,models:[{id:"native",efforts:["low","high"]}]}};
 		if(options?.params?.path?.sessionId==="new")return {data:snapshot("new",{settings,account})};
 		return reply(route,options);
@@ -400,6 +401,7 @@ it("hands off an automatic read-only request to a verified alternate provider, p
 		if(route==="/api/v1/agents/accounts/sessions/{sessionId}") return {data:path.sessionId==="new"?{claude:"alternate"}:{codex:"source"}};
 		if(route==="/api/v1/agents/{agent}/models") return {data:{models:[{id:path.agent==="codex"?"native":"alternate",label:"Model",isDefault:true,efforts:["high"]}]}};
 		if(route==="/api/v1/projects/{id}") return {data:{status:"ok",project}};
+		if(route.endsWith("/conversation/config-options")) return {data:{options:[{id:"model",type:"select",currentValue:"alternate",choices:[{value:"alternate",name:"Alternate"}]},{id:"effort",type:"select",currentValue:"high",choices:[{value:"high",name:"High"}]}]}};
 		if(route.endsWith("/conversation/models")) return {data:{selected:path.sessionId==="new"?destinationSettings:sourceSettings,models:[{id:path.sessionId==="new"?"alternate":"native",default:true,efforts:["high"]}]}};
 		if(path?.sessionId==="new") return {data:snapshot("new",{settings:destinationSettings})};
 		if(path?.sessionId==="a") return {data:snapshot("a",{settings:sourceSettings,turns:completed})};
@@ -420,6 +422,44 @@ it("hands off an automatic read-only request to a verified alternate provider, p
 	expect(payload.body.text).toContain("Architect recommendation");
 	expect(payload.body.text).not.toContain("Private reply");
 	expect(payload.body.clientMessageId).toBe(mocks.post.mock.calls[0][1].body.clientRequestId);
+	await waitFor(()=>expect(screen.getByLabelText("Message")).toHaveValue(""));
+	view.unmount();client.clear();
+});
+
+it.each(["agy","codex"] as const)("uses the completed logical source instead of a newer empty %s conversation",async provider=>{
+	const scoped=[...sessions.map(s=>({...s,projectId:"p"})),{...sessions[0],id:"empty",projectId:"p",harness:"agy",updatedAt:"2026-12-30T12:00:00Z"}];
+	const sourceSettings={approvalMode:"accept-edits" as const,model:"native",reasoningEffort:"high"};
+	const targetSettings={approvalMode:"accept-edits" as const,model:"gemini-pro"};
+	const completed=[{id:"a-turn",state:"completed"},{id:"a-dm",state:"completed"}] as Snapshot["turns"];
+	const accounts=[{id:"c",provider:"codex",kind:"subscription",signedIn:true,loggedIn:true},{id:"g",provider:"agy",kind:"subscription",signedIn:true,loggedIn:true}];
+	mocks.get.mockImplementation(async(route,options)=>{
+		const path=options?.params?.path;
+		if(route==="/api/v1/sessions")return {data:{sessions:scoped}};
+		if(route==="/api/v1/settings/workforce")return {data:{members:[],revision:"r"}};
+		if(route==="/api/v1/agents")return {data:{installed:[]}};
+		if(route==="/api/v1/agents/accounts")return {data:{accounts}};
+		if(route.includes("/accounts/sessions/"))return {data:path.sessionId==="empty"?{agy:"g"}:{codex:"c"}};
+		if(route.endsWith("/conversation/config-options"))return {data:{options:[{id:"model",type:"select",currentValue:"gemini-pro",choices:[{value:"gemini-pro",name:"Gemini Pro"}]}]}};
+		if(route.endsWith("/conversation/models"))return {data:{selected:sourceSettings,models:[{id:"native",default:true,efforts:["high"]}]}};
+		if(path?.sessionId==="empty")return {data:snapshot("empty",{settings:targetSettings})};
+		if(path?.sessionId==="a")return {data:snapshot("a",{settings:sourceSettings,turns:completed})};
+		return reply(route,options);
+	});
+	const {client,view}=setup(true);
+	await screen.findByText("Architect recommendation");
+	fireEvent.change(screen.getByLabelText("Mention agent"),{target:{value:provider==="agy"?"empty":"a"}});
+	fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Recall the recommendation. Do not modify files."}});
+	const send=await screen.findByRole("button",{name:"Send group message to AI Architect"});
+	await waitFor(()=>expect(send).toBeEnabled());
+	fireEvent.click(send);
+	await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(1));
+	const payload=mocks.post.mock.calls[0][1];
+	expect(payload.params.path.sessionId).toBe(provider==="agy"?"empty":"a");
+	if(provider==="agy"){
+		expect(payload.body.text).toContain('"sourceSession":"a"');
+		expect(payload.body.text).toContain("Architect recommendation");
+		expect(payload.body.text).not.toContain("Private reply");
+	} else expect(payload.body.text).toBe("Recall the recommendation. Do not modify files.");
 	await waitFor(()=>expect(screen.getByLabelText("Message")).toHaveValue(""));
 	view.unmount();client.clear();
 });

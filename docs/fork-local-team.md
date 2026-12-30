@@ -582,3 +582,52 @@ Local acceptance (use an existing project with a completed unified workflow):
    Quit and restart the same local profile and run the command again without
    sending additional messages. This checks the recorded native receipts and
    source context, not provider billing or hard sandbox enforcement.
+
+### Milestone 6.2.1 — live provider capabilities and repeatable continuity checks
+
+- Codex uses its conversation model catalog and turn settings. Antigravity and
+  Claude Code use the live ACP configuration options instead. Model changes
+  are confirmed before selecting a reasoning level from the refreshed options.
+  Choices hidden or marked unavailable are excluded. AGY's older combined
+  model/level IDs are supported only when actually advertised, or when the
+  exact base and corresponding native thinking level can be confirmed.
+- Dynamic reasoning does not send a separate effort to a provider that exposes
+  none. An incompatible Locked model or effort blocks the message; it is never
+  silently unlocked. A pre-dispatch routing error permits correcting the policy
+  and resending. An ambiguous submission retains its original receipt.
+- A cross-provider read-only handoff takes its context from the most recent
+  completed exchange for the same project, identity and channel, not from a
+  newly opened empty conversation. Same-provider messages do not get a
+  cross-provider envelope. Existing provider sessions can be selected directly.
+  No file migration, subscription fallback, or native memory merge occurs.
+
+For a fresh acceptance run use a previously unused suffix, such as `002`.
+Do not remove old conversation records. In Group chat, pin the same existing
+Codex AI Developer for the first three messages. In Advanced → Execution policy
+→ This message, lock an advertised model and reasoning effort for the first
+message; use a different advertised model with the same effort for the second,
+and the same second model with a different advertised effort for the third.
+Wait for completion after each. Choose models that both support the initial
+effort. The last send selects the same identity's existing Antigravity session
+(or New native conversation → Antigravity); set its message-level model and
+reasoning to Dynamic (and its provider to Dynamic or Locked · agy).
+
+1. `CONTINUITY-SOURCE-002: Remember AO-CONTINUITY-BLUE-62-002 and reply with it. Do not modify files.`
+2. `MODEL-SWITCH-002: Acknowledge this test. Do not modify files.`
+3. `REASONING-SWITCH-002: Acknowledge this test. Do not modify files.`
+4. `CONTINUITY-HANDOFF-002: What test value did I ask you to remember? Reply with it. Do not modify files.`
+
+Wait for the AGY reply; confirm the native provider and the Context handoff
+label. The destination must recall the value without it appearing in the new
+user message. An unavailable AGY subscription or native model/effort selection
+is not a successful cross-provider test. Do not substitute another Codex model.
+
+```sh
+python3 scripts/fork-local-acceptance.py slap-rush --unified --usage --workforce --provider-inventory --continuity --continuity-run 002 --switches
+```
+
+For a two-turn cross-provider run only, omit `--switches` and steps 2–3.
+Repeat the same verifier after restarting the local profile; it makes no model
+turns or settings changes. The optional switch gates independently verify
+recorded model and reasoning changes in the same native session. An old
+`001` run is still readable without `--continuity-run`.

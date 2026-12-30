@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import uuid
 import json
+import re
 import sys
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
@@ -405,9 +406,14 @@ def execution_checks(project, expected_model, expected_effort, expected_provider
 
 
 
-def continuity_checks(project, request=call):
+def continuity_checks(project, request=call, run="001", switches=False):
     marker = "\n\n[AO continuity context v1]\n"
-    found = {"CONTINUITY-SOURCE-001": [], "CONTINUITY-HANDOFF-001": []}
+    source_tag = "CONTINUITY-SOURCE-" + run
+    handoff_tag = "CONTINUITY-HANDOFF-" + run
+    model_tag, effort_tag = "MODEL-SWITCH-" + run, "REASONING-SWITCH-" + run
+    found = {source_tag: [], handoff_tag: []}
+    if switches:
+        found.update({model_tag: [], effort_tag: []})
     sessions = request("/sessions?" + urlencode({"project": project, "kind": "worker"}))["sessions"]
     for session in sessions:
         if session.get("projectId") != project or not session.get("teamMemberId"):
@@ -421,32 +427,49 @@ def continuity_checks(project, request=call):
             for tag in found:
                 if body.startswith(tag + ":"):
                     turn = turns.get(message.get("turnId"), {})
-                    completed = turn.get("state") == "completed" and any(
+                    completed = turn.get("state") == "completed" and not turn.get("rolledBack") and any(
                         m.get("role") == "assistant" and m.get("turnId") == turn.get("id")
                         and m.get("text") and not m.get("streaming") for m in history["messages"])
-                    found[tag].append((session, body, completed, "\n".join(m.get("text", "") for m in history["messages"] if m.get("role") == "assistant" and m.get("turnId") == turn.get("id") and not m.get("streaming"))))
+                    found[tag].append((session, body, completed, "\n".join(m.get("text", "") for m in history["messages"] if m.get("role") == "assistant" and m.get("turnId") == turn.get("id") and not m.get("streaming")), turn))
     for tag, rows in found.items():
         yield f"Continuity: {tag} unique completed group receipt", len(rows) == 1 and rows[0][2]
-    a, b = found.values()
+    a, b = found[source_tag], found[handoff_tag]
+    if switches:
+        def switched(first, second, field, fixed):
+            if len(first) != 1 or len(second) != 1:
+                return False
+            s1, _, done1, _, t1 = first[0]
+            s2, _, done2, _, t2 = second[0]
+            return (done1 and done2 and s1["id"] == s2["id"]
+                    and s1["teamMemberId"] == s2["teamMemberId"]
+                    and s1["harness"] == s2["harness"]
+                    and bool(t1.get(field)) and bool(t2.get(field))
+                    and t1[field] != t2[field] and bool(t1.get(fixed))
+                    and t1[fixed] == t2.get(fixed))
+        yield "Continuity: same-session model switch with reasoning fixed", switched(a, found[model_tag], "model", "reasoningEffort")
+        yield "Continuity: same-session reasoning switch with model fixed", switched(found[model_tag], found[effort_tag], "reasoningEffort", "model")
     if len(a) != 1 or len(b) != 1:
         yield "Continuity: same agent, distinct providers and bounded source context", False
         yield "Continuity: destination recalls the source test value", False
         return
-    source, source_body, _, source_reply = a[0]
-    destination, body, _, destination_reply = b[0]
+    source, source_body, _, source_reply, _ = a[0]
+    destination, body, _, destination_reply, _ = b[0]
     try:
         context = json.loads(body.split(marker, 1)[1])
         valid = (source["teamMemberId"] == destination["teamMemberId"]
                  and source["id"] != destination["id"]
                  and source["harness"] != destination["harness"]
                  and context["sourceSession"] == source["id"]
+                 and context.get("sourceHarness") == source["harness"]
                  and context["channel"] == "group"
-                 and any("CONTINUITY-SOURCE-001:" in e["request"] for e in context["exchanges"])
+                 and 1 <= len(context["exchanges"]) <= 4
+                 and any(e["request"].startswith(source_tag + ":") for e in context["exchanges"])
+                 and len((marker + body.split(marker, 1)[1]).encode("utf-8")) <= 6000
                  and len(body.encode("utf-8")) <= 16384)
     except (IndexError, KeyError, TypeError, ValueError):
         valid = False
     yield "Continuity: same agent, distinct providers and bounded source context", valid
-    nonce = "AO-CONTINUITY-BLUE-62"
+    nonce = "AO-CONTINUITY-BLUE-62" if run == "001" else "AO-CONTINUITY-BLUE-62-" + run
     yield "Continuity: destination recalls the source test value", nonce in source_body and nonce in source_reply and nonce not in body.split(marker, 1)[0] and nonce in destination_reply
 
 
@@ -465,10 +488,16 @@ def main():
     parser.add_argument("--new-project", help="Also verify a fresh project with a completed NEW-PROJECT-TEST-001 read-only workflow")
     parser.add_argument("--execution-routing", action="store_true", help="Verify three tagged native execution receipts; use with --unified")
     parser.add_argument("--continuity", action="store_true", help="Verify two completed cross-provider continuity receipts (no model turns); use with --unified")
+    parser.add_argument("--switches", action="store_true", help="Also verify independent tagged model and reasoning changes within the source session")
+    parser.add_argument("--continuity-run", default="001", help="Unique marker suffix for a fresh continuity run (e.g. 002)")
     parser.add_argument("--locked-model")
     parser.add_argument("--locked-effort")
     parser.add_argument("--locked-harness", choices=("codex", "claude-code", "agy"))
     args = parser.parse_args()
+    if not re.fullmatch(r"[A-Z0-9]{1,16}", args.continuity_run):
+        parser.error("--continuity-run must contain 1–16 uppercase letters or digits")
+    if args.switches and not args.continuity:
+        parser.error("--switches requires --continuity")
     if args.continuity and not args.unified:
         parser.error("--continuity requires --unified")
     if args.execution_routing and (not args.unified or not args.locked_model or args.locked_effort is None or not args.locked_harness):
@@ -483,7 +512,7 @@ def main():
             if args.provider_inventory:
                 checks += list(provider_inventory_checks(call))
             if args.continuity:
-                checks += list(continuity_checks(args.project))
+                checks += list(continuity_checks(args.project, run=args.continuity_run, switches=args.switches))
             if args.execution_routing:
                 checks += list(execution_checks(args.project, args.locked_model, args.locked_effort, args.locked_harness))
             return 0 if print_checks(checks) else 1

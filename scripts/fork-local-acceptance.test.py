@@ -202,7 +202,7 @@ class AcceptanceTest(unittest.TestCase):
     def test_continuity_receipts_and_scope(self):
         sessions = [{"id":"s","projectId":"p","teamMemberId":"m","harness":"codex"},
                     {"id":"d","projectId":"p","teamMemberId":"m","harness":"agy"}]
-        context = {"sourceSession":"s","channel":"group","exchanges":[{"request":"CONTINUITY-SOURCE-001: remember AO-CONTINUITY-BLUE-62","response":"AO-CONTINUITY-BLUE-62"}]}
+        context = {"sourceSession":"s","sourceHarness":"codex","channel":"group","exchanges":[{"request":"CONTINUITY-SOURCE-001: remember AO-CONTINUITY-BLUE-62","response":"AO-CONTINUITY-BLUE-62"}]}
         def request(route):
             if route.startswith("/sessions?"):
                 return {"sessions": sessions}
@@ -221,6 +221,27 @@ class AcceptanceTest(unittest.TestCase):
         sessions[1]["harness"]="agy"
         context["channel"]="direct"
         self.assertFalse(dict(acceptance.continuity_checks("p",request))["Continuity: same agent, distinct providers and bounded source context"])
+
+    def test_fresh_run_independent_switches(self):
+        nonce = "AO-CONTINUITY-BLUE-62-002"
+        source = {"id":"s","projectId":"p","teamMemberId":"m","harness":"codex"}
+        dest = {**source,"id":"d","harness":"agy"}
+        context = {"sourceSession":"s","sourceHarness":"codex","channel":"group","exchanges":[{"request":"CONTINUITY-SOURCE-002: remember " + nonce,"response":nonce}]}
+        source_rows = [("CONTINUITY-SOURCE-001: old","old","high"),("CONTINUITY-SOURCE-002: remember "+nonce,"full","high"),("MODEL-SWITCH-002: acknowledge","mini","high"),("REASONING-SWITCH-002: acknowledge","mini","low")]
+        dest_rows = [("CONTINUITY-HANDOFF-002: recall\n\n[AO continuity context v1]\n"+acceptance.json.dumps(context),"gemini","")]
+        def request(route):
+            if route.startswith("/sessions?"):
+                return {"sessions":[source,dest]}
+            rows = source_rows if route.split("/")[2] == "s" else dest_rows
+            messages, turns = [], []
+            for i,(body,model,effort) in enumerate(rows):
+                turn = str(i)
+                turns.append({"id":turn,"state":"completed","model":model,"reasoningEffort":effort})
+                messages.extend([{"role":"user","turnId":turn,"clientMessageId":"ao-team-group-"+turn,"text":body},{"role":"assistant","turnId":turn,"text":nonce}])
+            return {"messages":messages,"turns":turns}
+        self.assertTrue(all(ok for _,ok in acceptance.continuity_checks("p",request,run="002",switches=True)))
+        source_rows[2] = ("MODEL-SWITCH-002: acknowledge","mini","medium")
+        self.assertFalse(dict(acceptance.continuity_checks("p",request,run="002",switches=True))["Continuity: same-session model switch with reasoning fixed"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,8 +6,8 @@ import { collaborationRecommended, recommendRecipient, nativeSubscription, subsc
 import { safeTeamSettings, routeSettingsMatch } from "../lib/team-routing";
 import { useSettings } from "../hooks/useSettings";
 import { TeamExecutionPolicy } from "./TeamExecutionPolicy";
-import { applyExecutionRoute, chooseExecutionAccount, effectiveExecutionPolicy, policyProvider, resolveExecutionRoute, type ExecutionPolicy, type ExecutionPolicyOverride } from "../lib/execution-routing";
-import { chooseHandoffAccount, continuityText, handoffRequested, idleForHandoff, localTeamSession, originalTeamText } from "../lib/team-continuity";
+import { applyExecutionRoute, chooseExecutionAccount, effectiveExecutionPolicy, policyProvider, providerConfigModels, resolveExecutionRoute, type ExecutionPolicy, type ExecutionPolicyOverride } from "../lib/execution-routing";
+import { chooseHandoffAccount, continuityText, handoffRequested, idleForHandoff, latestContinuitySource, localTeamSession, originalTeamText } from "../lib/team-continuity";
 import type { NativeTeamModel } from "../lib/team-routing";
 import { ProjectTeamRouting } from "./ProjectTeamRouting";
 import { ProjectTeamUsage } from "./ProjectTeamUsage";
@@ -39,7 +39,7 @@ type Composer = {
 	lastRecipient?: string;
 	forwarding?: boolean;
  planDraft?: string;
-	receipt?: { target: string; text: string; group: boolean; id: string; secure?: boolean; autoRoute?: boolean; policy?: ExecutionPolicy; accountId?: string; wireText?: string };
+	receipt?: { target: string; text: string; group: boolean; id: string; secure?: boolean; autoRoute?: boolean; policy?: ExecutionPolicy; accountId?: string; wireText?: string; submitted?: boolean };
  executionOverride?: {member: string; policy: ExecutionPolicyOverride};
 };
 const initialComposer: Composer = { group: true, target: "", draft: "", pending: false, notice: "" };
@@ -153,7 +153,16 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	} catch { policyError=t("team.executionSaveFailed"); }
 	const routePreview = useQuery({
 		queryKey: ["team-live-models", target], enabled: Boolean(workspace && selected && snapshot?.controller==="ready" && draft.trim() && !panel), retry:false,
-		queryFn: async()=>{const {data,error}=await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/models",{params:{path:{sessionId:target}}});if(error||!data)throw new Error(t("team.routeUnavailable"));return data;},
+		queryFn: async()=>{
+			const provider=teamProviderForHarness(selected?.harness??"");
+			if(provider && provider!=="codex") {
+				const {data,error}=await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/config-options",{params:{path:{sessionId:target}}});
+				if(error||!data?.options||!snapshot)throw new Error(t("team.routeUnavailable"));
+				return {models:providerConfigModels(data.options),selected:snapshot.settings};
+			}
+			const {data,error}=await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/models",{params:{path:{sessionId:target}}});
+			if(error||!data)throw new Error(t("team.routeUnavailable"));return data;
+		},
 	});
 	let preview: ReturnType<typeof resolveExecutionRoute> | undefined;
 	try {
@@ -247,21 +256,28 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 		let sessionId = target;
 		let requestedAccountId = retry?.accountId;
 		let wireText = retry?.wireText ?? text;
+		let ambiguous = Boolean(retry?.submitted ?? retry);
  let provider: TeamProvider = teamProviderForHarness(selected?.harness ?? "") ?? "codex";
+		const loadContinuitySource = async (member: string) => {
+			const scoped=recent.filter(s=>localTeamSession(s,project.id,member));
+			const refreshed=new Map(await Promise.all(scoped.map(async s=>[s.id,await historyQuery(s.id).queryFn()] as const)));
+			return latestContinuitySource(scoped,refreshed,project.id,member,group);
+		};
 		try {
 			const logicalMember = dormant ?? (auto && selected && handoffRequested(text) && snapshot?.controller !== "busy" ? byID.get(selected.teamMemberId ?? "") : undefined);
 			if (logicalMember && (!retry?.wireText || dormant || retry?.accountId)) {
 				const {data: accounts,error: accountError} = await apiClient.GET("/api/v1/agents/accounts",{params:{query:{cached:true}}});
 				const all = accounts?.accounts??[];
 				if(accountError) throw new Error(t("team.subscriptionRequired"));
-				const source = selected ?? recent.find(s=>localTeamSession(s,project.id,logicalMember.id));
+				const latest = handoffRequested(text) && !retry?.submitted ? await loadContinuitySource(logicalMember.id) : undefined;
+				const source = latest?.session ?? selected ?? recent.find(s=>localTeamSession(s,project.id,logicalMember.id));
 				const sourceProvider = teamProviderForHarness(source?.harness??"");
 				const explicit = launchProvider||undefined;
 				const locked = policyProvider(executionPolicy);
 				let account = chooseExecutionAccount(all,executionPolicy,explicit,requestedAccountId||launchAccount||undefined);
 				// A normal automatic request remains on its existing native session
 				// unless a verified alternative is materially better or a lock requires it.
-				if(!retry?.accountId && ((source && (auto || explicit || locked || launchAccount)) || new Set(all.filter(subscriptionAccount).map(a=>a.provider)).size>1)) {
+				if(!retry?.accountId && !explicit && !launchAccount && !locked && ((source && auto) || new Set(all.filter(subscriptionAccount).map(a=>a.provider)).size>1)) {
 					const binding = source ? await apiClient.GET("/api/v1/agents/accounts/sessions/{sessionId}",{params:{path:{sessionId:source.id}}}) : undefined;
 					const existing = binding && !binding.error && sourceProvider ? all.find(a=>a.id===binding.data?.[sourceProvider]) : undefined;
 					const catalogs = new Map<TeamProvider,NativeTeamModel[]>();
@@ -276,18 +292,17 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 					else account=recommended;
 					if(auto && source && (account?.id===existing?.id || (account?.provider===sourceProvider && !launchAccount))) account=undefined;
 				}
+				if(auto && selected && source && account?.provider===sourceProvider && !launchAccount) account=undefined;
+				if(auto && selected && source && !account && sourceProvider) {
+					sessionId=source.id;
+					provider=sourceProvider;
+				}
 				if(!account && dormant) throw new Error(t("team.subscriptionRequired"));
 				if(!account && locked && locked!==sourceProvider) throw new Error(t("team.routeUnavailable"));
 				if(account) {
 					requestedAccountId=account.id;
 					provider=account.provider as TeamProvider;
-					if(source && sourceProvider!==provider && !retry?.wireText) {
-						// Never silently transplant work or an active turn. A separate
-						// native conversation only receives bounded historical excerpts.
-						if(!handoffRequested(text)) throw new Error(t("team.handoffReadOnly"));
-						const freshSource=await historyQuery(source.id).queryFn();
-						wireText=continuityText(text,source,freshSource,project.id,logicalMember.id,group);
-					}
+					if(source && sourceProvider!==provider && !retry?.wireText && !handoffRequested(text)) throw new Error(t("team.handoffReadOnly"));
 					update({receipt:{target,text,group,id,secure,autoRoute,policy:executionPolicy,accountId:requestedAccountId,wireText}});
 					const {data: fresh,error: readError} = await apiClient.GET("/api/v1/projects/{id}",{params:{path:{id:project.id}}});
 					if(readError||fresh?.status!=="ok"||!fresh.project||"resolveError" in fresh.project||fresh.project.id!==project.id) throw new Error(t("team.chatLoadFailed"));
@@ -310,9 +325,11 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 					}
 					if(destination) sessionId=destination;
 					else {
+						ambiguous=true;
 						const {data:created,error:launchError}=await apiClient.POST("/api/v1/orchestrators/delegate",{body:{projectId:p.id,brief:"",teamMemberId:logicalMember.id,clientRequestId:id,agent:teamHarnessForProvider(provider),mode:"chat",approvalMode:"accept-edits",accountId:account.id}});
 						if(launchError||!created?.workerId) throw new Error(apiErrorMessage(launchError,t("team.resumeFailed")));
 						sessionId=created.workerId;
+						ambiguous=Boolean(retry?.submitted);
 					}
 					update({target:sessionId, receipt:{target:sessionId,text,group,id,secure,autoRoute,policy:executionPolicy,accountId:requestedAccountId,wireText}});
 				}
@@ -343,12 +360,24 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 				}
 				if(!preferences.settings||preferences.error) throw new Error(t("team.routeUnavailable"));
 				await applyExecutionRoute(sessionId,provider,text,executionPolicy,fresh,preferences.settings.harnessDefaults?.[teamHarnessForProvider(provider)]?.disabledModels??[]);
+				const member = logicalMember?.id ?? selected?.teamMemberId;
+				if(member && handoffRequested(text) && !retry?.submitted && !ambiguous) {
+					const scoped=recent.filter(s=>localTeamSession(s,project.id,member));
+					if(scoped.some(s=>teamProviderForHarness(s.harness)!==provider)) {
+						const source=await loadContinuitySource(member);
+						if(source && source.session.id!==sessionId && teamProviderForHarness(source.session.harness)!==provider) {
+							wireText=continuityText(text,source.session,source.history,project.id,member,group);
+						}
+					}
+				}
 			}
+			update({...(sessionId!==target?{target:sessionId}:{}),receipt:{target:sessionId,text,group,id,secure,autoRoute,policy:executionPolicy,accountId:requestedAccountId,wireText,submitted:true}});
+			ambiguous=true;
 			const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/conversation/messages", { params: { path: { sessionId }, }, body: { text: wireText, clientMessageId: id } });
 			if (error || !data) throw new Error(apiErrorMessage(error, t("team.chatSendFailed")));
 			update({ draft: "", receipt: undefined, lastRecipient:sessionId, forwarding:false, executionOverride:undefined, ...(autoRoute ? {target:""} : {}), notice: t(data.state==="queued"?"team.chatQueued":"team.chatSent") });
 		} catch (error) {
-			update({ notice: t("team.chatDeliveryError", { detail: apiErrorMessage(error, t("team.chatSendFailed")) }) });
+			update(ambiguous ? { notice: t("team.chatDeliveryError", { detail: apiErrorMessage(error, t("team.chatSendFailed")) }) } : {receipt:undefined,notice:apiErrorMessage(error,t("team.chatSendFailed"))});
 		} finally {
 			try { await refresh(); } finally { update({ pending: false }); }
 		}
@@ -364,7 +393,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	</>;
 	const recipientTools = <>
 
-			{workspace && identity ? <TeamExecutionPolicy key={identity} project={project.id} member={identity} hint={teamProviderForHarness(selected?.harness??"")??"codex"} disabled={pending} onChange={()=>update({notice:""})} override={composer.executionOverride?.member===identity?composer.executionOverride.policy:undefined} onOverride={value=>update({executionOverride:value?{member:identity,policy:value}:undefined})}/>:null}
+			{workspace && identity ? <TeamExecutionPolicy key={identity+":"+target} sessionId={selected?.id} project={project.id} member={identity} hint={teamProviderForHarness(selected?.harness??"")??"codex"} disabled={pending} onChange={()=>update({notice:""})} override={composer.executionOverride?.member===identity?composer.executionOverride.policy:undefined} onOverride={value=>update({executionOverride:value?{member:identity,policy:value}:undefined})}/>:null}
 			{workspace ? <span className="text-xs text-muted-foreground">{t("team.providerBoundary")}</span>:null}
 			{workspace && dormant ? <span className="text-xs text-muted-foreground">{t("team.newWorkforceConversation")}</span>:null}
 		{workspace&&dormant ? <label className="flex flex-col gap-1 text-sm">{t("team.providerChoice")}

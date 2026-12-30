@@ -83,13 +83,26 @@ export function resolveExecutionRoute(text: string, provider: TeamProvider, mode
 	const eligible = models.filter(m => m.id !== "default" && (!policy.model || m.id === policy.model.id) && (!policy.effort || m.efforts?.includes(policy.effort)));
 	const current = eligible.find(m => m.id === settings.model);
 	const preferred = eligible.find(m => m.default);
-	const model = policy.model ? eligible[0] : complexity === "simple"
+	let model = policy.model ? eligible[0] : complexity === "simple"
 		? eligible.find(m => light(m.id)) ?? preferred ?? current ?? eligible[0]
 		: (preferred && !light(preferred.id) ? preferred : undefined) ?? (current && !light(current.id) ? current : undefined) ?? eligible.find(m => !light(m.id)) ?? preferred ?? current ?? eligible[0];
-	if (!model) throw new Error("No advertised model satisfies the execution policy.");
+	// Older AGY catalogs advertise reasoning as distinct model IDs.
+	// Only choose a sibling that actually exists; never synthesize a variant.
+	if(provider==="agy" && model && !policy.model && !policy.effort && !model.efforts?.length) {
+		const variant = /^(.+)-(minimal|low|medium|high|xhigh)$/.exec(model.id);
+		if(variant) {
+			const levels=complexity==="simple"?["minimal","low","medium","high","xhigh"]:complexity==="complex"?["high","xhigh","medium","low","minimal"]:["medium","high","low","minimal","xhigh"];
+			model=levels.map(level=>eligible.find(m=>m.id===variant[1]+"-"+level&&!m.efforts?.length)).find(Boolean)??model;
+		}
+	}
+	if (!model) {
+		const fallback = models.find(m => m.id === "default");
+		if (fallback && !policy.model && !policy.effort) return {model:"default",effort:undefined,complexity};
+		throw new Error(`${provider}: no advertised model satisfies the execution policy. Check the model and reasoning locks and live provider choices.`);
+	}
 	const efforts = model.efforts ?? [];
-	const order = complexity === "simple" ? ["minimal","low","none","medium","high","xhigh","max"] : complexity === "complex" ? ["high","xhigh","max","medium","low","minimal"] : ["medium","high","low","minimal"];
-	const effort = policy.effort ?? order.find(e => efforts.includes(e)) ?? (model.defaultEffort && efforts.includes(model.defaultEffort) ? model.defaultEffort : efforts.length ? efforts[complexity==="simple"?0:complexity==="complex"?efforts.length-1:Math.floor(efforts.length/2)] : undefined);
+	const order = complexity === "simple" ? ["minimal","low","none","off","medium","high","xhigh","max","adaptive","auto","default"] : complexity === "complex" ? ["high","xhigh","max","medium","low","minimal","adaptive","auto","default"] : ["medium","high","low","minimal","adaptive","auto","default"];
+	const effort = policy.effort ?? order.map(e=>efforts.find(value=>value.toLowerCase()===e)).find(Boolean) ?? (model.defaultEffort && efforts.includes(model.defaultEffort) ? model.defaultEffort : efforts.length ? efforts[complexity==="simple"?0:complexity==="complex"?efforts.length-1:Math.floor(efforts.length/2)] : undefined);
 	return {model:model.id, effort, complexity};
 }
 export async function applyExecutionRoute(sessionId: string, provider: TeamProvider, text: string, policy: ExecutionPolicy, fresh: components["schemas"]["ConversationSnapshotResponse"], disabled: string[]) {
@@ -97,15 +110,99 @@ export async function applyExecutionRoute(sessionId: string, provider: TeamProvi
 	const locked = policyProvider(policy);
 	if (locked && locked !== provider) throw new Error("Locked provider requires a matching native conversation.");
 	if (!safeTeamSettings(fresh.settings)) throw new Error("Unsafe conversation settings.");
+	if (provider !== "codex") return applyProviderConfigRoute(sessionId,provider,text,policy,fresh,disabled);
 	const {data:catalog,error} = await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/models",{params:{path}});
 	if (error || !catalog || !routeSettingsMatch(catalog.selected,fresh.settings)) throw new Error("Live model choices or settings changed.");
 	const route = resolveExecutionRoute(text,provider,catalog.models.filter(m=>!disabled.includes(m.id)),fresh.settings,policy);
-	const change = route.model !== fresh.settings.model || (route.effort !== undefined && route.effort !== fresh.settings.reasoningEffort);
+	const change = (route.model !== "default" && route.model !== fresh.settings.model) || (route.effort !== undefined && route.effort !== fresh.settings.reasoningEffort);
 	// Never mutate the model of an in-flight or queued turn.
 	if (change && (fresh.controller !== "ready" || fresh.turns?.some(t=>t.state==="queued"))) throw new Error("Wait for the recipient queue to drain before changing the execution route.");
 	if (change) {
-		const {data:applied,error:patchError}=await apiClient.PATCH("/api/v1/sessions/{sessionId}/conversation/settings",{params:{path},body:{model:route.model, ...(route.effort!==undefined ? {reasoningEffort:route.effort}:{}),autoCompactWindow:fresh.settings.autoCompactWindow,fastMode:false,planMode:false}});
-		if (patchError || !applied || applied.model!==route.model || (route.effort!==undefined && applied.reasoningEffort!==route.effort) || !safeTeamSettings(applied)) throw new Error("Native route was not applied exactly.");
+		const {data:applied,error:patchError}=await apiClient.PATCH("/api/v1/sessions/{sessionId}/conversation/settings",{params:{path},body:{model:route.model==="default"?fresh.settings.model:route.model, ...(route.effort!==undefined ? {reasoningEffort:route.effort}:{}),autoCompactWindow:fresh.settings.autoCompactWindow,fastMode:false,planMode:false}});
+		if (patchError || !applied || applied.model!==(route.model==="default"?fresh.settings.model:route.model) || (route.effort!==undefined && applied.reasoningEffort!==route.effort) || !safeTeamSettings(applied)) throw new Error("Native route was not applied exactly.");
 	}
+	return route;
+}
+
+type ConfigOption = components["schemas"]["ConversationConfigOptionResponse"];
+type Snapshot = components["schemas"]["ConversationSnapshotResponse"];
+const modelOption = (options: ConfigOption[]) => options.find(o=>o.type==="select"&&(o.id==="model"||o.category==="model"));
+const effortOption = (options: ConfigOption[]) => options.find(o=>o.type==="select"&&(o.id==="effort"||o.category==="thought_level"||o.id==="thinking_level"||o.id==="thought_level"));
+const available = (option?: ConfigOption) => option?.choices.filter(c=>!c.unavailableReason)??[];
+
+// ACP effort choices belong to the current model, not the entire catalog.
+export function providerConfigModels(options: ConfigOption[], disabled: string[] = []): NativeTeamModel[] {
+	const model = modelOption(options);
+	const effort = effortOption(options);
+	return available(model).filter(c=>!disabled.includes(c.value)).map(c=>({
+		id:c.value,displayName:c.name,default:c.value===model?.currentValue,
+		...(c.value===model?.currentValue ? {efforts:available(effort).map(e=>e.value),defaultEffort:effort?.currentValue}:{}),
+	}));
+}
+
+async function applyProviderConfigRoute(sessionId: string, provider: TeamProvider, text: string, policy: ExecutionPolicy, fresh: Snapshot, disabled: string[]) {
+	const path = {sessionId};
+	const {data,error} = await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/config-options",{params:{path}});
+	if(error || !data?.options) throw new Error(`${provider}: live provider model controls unavailable.`);
+	let options = data.options;
+	const current = modelOption(options)?.currentValue;
+	if(!current) throw new Error(`${provider}: no live model selection advertised.`);
+	const catalog = providerConfigModels(options,disabled);
+	// AGY's installed catalog can use a combined model/level ID while its
+	// live ACP model picker exposes the base and a separate thinking control.
+	// Preserve the exact meaning of the lock, not a guessed alternative.
+	if(provider==="agy" && policy.model && !catalog.some(m=>m.id===policy.model?.id) && !disabled.includes(policy.model.id)) {
+		const variant=/^(.+)-(minimal|low|medium|high|xhigh)$/.exec(policy.model.id);
+		if(variant && catalog.some(m=>m.id===variant[1])) {
+			if(policy.effort && policy.effort!==variant[2]) throw new Error("agy: locked model variant conflicts with locked reasoning.");
+			policy={...policy,model:{provider,id:variant[1]},effort:variant[2]};
+		}
+	}
+	// A locked effort alone must not assume that another model supports it.
+	const modelPolicy = policy.model ? {...policy,effort:undefined} : policy;
+	let route = resolveExecutionRoute(text,provider,catalog,{model:current},modelPolicy);
+	// "default" is a real ACP picker choice (e.g. Claude); retain it only when
+	// the provider explicitly offers it and no other eligible model exists.
+	const model = route.model;
+	const currentEffort = effortOption(options)?.currentValue;
+	const mayChange = model !== current || (route.effort !== undefined && route.effort !== currentEffort) || (policy.effort!==undefined && policy.effort!==currentEffort);
+	const assertIdle = () => {
+		if(fresh.controller!=="ready"||fresh.turns?.some(t=>t.state==="queued"||t.state==="running")) throw new Error("Wait for the recipient queue to drain before changing the execution route.");
+	};
+	if(mayChange) assertIdle();
+	const set = async (configId: string,value: string) => {
+		const result = await apiClient.PATCH("/api/v1/sessions/{sessionId}/conversation/config-options/{configId}",{params:{path:{...path,configId}},body:{value}});
+		if(result.error||!result.data?.options) throw new Error(`${provider}: native ${configId} selection failed.`);
+		return result.data.options;
+	};
+	if(model !== current) {
+		options=await set(modelOption(options)!.id,model);
+		if(modelOption(options)?.currentValue!==model) throw new Error(`${provider}: native model was not applied exactly.`);
+	}
+	const live = providerConfigModels(options,disabled).find(m=>m.id===model);
+	if(!live) throw new Error(`${provider}: selected model is no longer advertised.`);
+	// Recompute from the returned catalog: switching a model may add, remove,
+	// or change thinking controls. Never send a Codex effort to an ACP model.
+	if(model==="default") {
+		if(policy.effort) throw new Error(`${provider}: locked reasoning is not available on the provider default.`);
+		route={...route,effort:undefined};
+	} else {
+		route=resolveExecutionRoute(text,provider,[live],{model},policy);
+	}
+	const thinking = effortOption(options);
+	if(route.effort!==undefined && route.effort!==thinking?.currentValue) {
+		assertIdle();
+		if(!thinking || !available(thinking).some(c=>c.value===route.effort)) throw new Error(`${provider}: requested reasoning is not advertised by the selected model.`);
+		options=await set(thinking.id,route.effort);
+		if(effortOption(options)?.currentValue!==route.effort||modelOption(options)?.currentValue!==model) throw new Error(`${provider}: native reasoning was not applied exactly.`);
+	}
+	// Re-read durable settings after ACP changes. No message is submitted
+	// until the selected model, reasoning and approval mode are confirmed.
+	const {data:confirmed,error:readError}=await apiClient.GET("/api/v1/sessions/{sessionId}/conversation",{params:{path,query:{limit:1}}});
+	const nativeEffort=effortOption(options)?.currentValue;
+	if(readError||!confirmed||confirmed.sessionId!==sessionId||!safeTeamSettings(confirmed.settings)||
+		!["ready","busy"].includes(confirmed.controller)||
+		(model!=="default" && confirmed.settings.model!==model)||
+		((confirmed.settings.reasoningEffort??"")!==(provider==="claude"&&nativeEffort==="default"?"":nativeEffort??""))) throw new Error(`${provider}: native route could not be confirmed.`);
 	return route;
 }

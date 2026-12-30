@@ -394,6 +394,13 @@ export function useCodeSelection(containerRef: RefObject<HTMLElement | null>, on
 		};
 		const onPointerUp = () => {
 			pressed = false;
+			// Publish the released selection immediately so an Escape right after
+			// a drag cannot encounter a still-disabled toolbar. Re-read next frame
+			// too: the browser can finalize its native range after pointerup.
+			if (selectionRef.current) {
+				if (frame !== null) cancelAnimationFrame(frame);
+				update();
+			}
 			schedule();
 		};
 		document.addEventListener("selectionchange", onSelectionChange);

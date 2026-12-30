@@ -29,6 +29,7 @@ const {
 	getMock,
 	postMock,
 	prepareForActivationMock,
+	showLatestOutputMock,
 	requestActivationFocusMock,
 	sendUserInputMock,
 	terminalError,
@@ -50,6 +51,7 @@ const {
 		getMock: vi.fn(async (_path: string, _options: unknown) => ({ data: undefined })),
 		postMock: vi.fn(),
 		prepareForActivationMock: vi.fn(async (): Promise<void> => undefined),
+		showLatestOutputMock: vi.fn(),
 		requestActivationFocusMock: vi.fn(),
 		sendUserInputMock: vi.fn(),
 		terminalError: { value: undefined as string | undefined },
@@ -158,7 +160,7 @@ vi.mock("./XtermTerminal", () => ({
 				rows: 24,
 				write: vi.fn((_data, done) => done?.()),
 				writeln: vi.fn(),
-				showLatestOutput: vi.fn(),
+				showLatestOutput: showLatestOutputMock,
 				hasMeasuredGrid: true,
 				prepareForActivation: prepareForActivationMock,
 				requestActivationFocus: requestActivationFocusMock,
@@ -241,6 +243,7 @@ beforeEach(() => {
 	cloudTicketMock.mockClear();
 	attachMock.mockClear();
 	prepareForActivationMock.mockReset();
+	showLatestOutputMock.mockClear();
 	prepareForActivationMock.mockResolvedValue(undefined);
 	requestActivationFocusMock.mockReset();
 	sendUserInputMock.mockReset();
@@ -1394,7 +1397,9 @@ describe("TerminalCacheProvider", () => {
 			view.show(sessionB);
 			await waitFor(() => expect(activeXterm()).not.toBe(terminalA));
 
+			showLatestOutputMock.mockClear();
 			view.show(sessionA);
+			expect(showLatestOutputMock).toHaveBeenCalled();
 			const host = document.querySelector<HTMLElement>(`[data-terminal-cache-key^="session:${sessionA.id}:worker|"]`);
 			expect(host).toHaveAttribute("data-terminal-activation-phase", "visible");
 			expect(host?.style.visibility).not.toBe("hidden");

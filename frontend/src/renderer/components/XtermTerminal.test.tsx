@@ -546,6 +546,50 @@ describe("XtermTerminal", () => {
 		}
 	});
 
+	it("restores a parked normal buffer even if xterm's public scroll is clamped by stale pixel dimensions", () => {
+		let terminal: AttachableTerminal | undefined;
+		render(<XtermTerminal theme="dark" onReady={ready => { terminal = ready; }} />);
+		const xterm = state.lastTerminal!;
+		xterm.buffer.active.baseY = 5000;
+		xterm.buffer.active.viewportY = 0;
+		const scrollLines = vi.fn((lines: number) => { xterm.buffer.active.viewportY += lines; });
+		const sync = vi.fn();
+		const scrollToLine = vi.fn();
+		Object.assign(xterm._core, { _bufferService: { scrollLines }, _viewport: { _sync: sync, scrollToLine } });
+		terminal!.showLatestOutput();
+		expect(scrollLines).toHaveBeenCalledWith(5000);
+		expect(xterm.buffer.active.viewportY).toBe(5000);
+		expect(sync).toHaveBeenCalledOnce();
+		expect(scrollToLine).toHaveBeenCalledWith(5000, true);
+	});
+
+	it("does not jump back to the tail after wheel input during activation preparation", async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+			window.setTimeout(() => callback(performance.now()), 0),
+		);
+		vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+		try {
+			let terminal: AttachableTerminal | undefined;
+			render(<XtermTerminal theme="dark" onReady={ready => { terminal = ready; }} />);
+			const xterm = state.lastTerminal!;
+			xterm.buffer.active.baseY = 320;
+			xterm.modes.mouseTrackingMode = "none";
+			xterm.scrollToBottom.mockClear();
+			const preparation = terminal!.prepareForActivation();
+			xterm.wheelHandler!({ deltaY: -50, deltaMode: 0 } as WheelEvent);
+			await act(async () => {
+				vi.runAllTimers();
+				await preparation;
+			});
+			expect(xterm.scrollLines).toHaveBeenCalled();
+			expect(xterm.scrollToBottom).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("skips the quiet fit window only while the box provably has not moved since the last settled fit", async () => {
 		vi.useFakeTimers();
 		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>

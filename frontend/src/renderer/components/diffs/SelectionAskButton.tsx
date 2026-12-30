@@ -54,7 +54,7 @@ export function SelectionAskButton({ onAsk, onDismiss, source }: {
 			throw error;
 		}
 	}, [selection, onAsk]);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.defaultPrevented || isDialogOrMenuOpen()) return;
 			if (event.key === "Escape" && event.repeat && dismissedEscapePress.current) {

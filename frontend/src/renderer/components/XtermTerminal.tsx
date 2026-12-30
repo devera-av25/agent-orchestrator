@@ -277,6 +277,10 @@ function canAutoFocusTerminal(host: HTMLElement): boolean {
 type XtermInternal = Terminal & {
 	_core?: {
 		element?: HTMLElement;
+		// xterm 6's public scrollToBottom uses the pixel viewport, whose
+		// dimensions can be stale while a cached terminal is parked.
+		_bufferService?: { scrollLines: (lines: number) => void };
+		_viewport?: { _sync?: () => void; scrollToLine?: (line: number, disableSmoothScroll?: boolean) => void };
 		_selectionService?: {
 			enable: () => void;
 			disable?: () => void;
@@ -997,6 +1001,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			})
 			: null;
 		const scrollbarResize = scrollbarTrack ? term.onResize(scheduleScrollbarUpdate) : null;
+		let userScrollGeneration = 0;
 		const scrollToPointer = (clientY: number) => {
 			if (!scrollbarTrack || !scrollbarThumb) return;
 			const maxScrollLine = term.buffer.active.type === "normal" ? term.buffer.active.baseY : 0;
@@ -1009,6 +1014,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		const scrollbarPointerDown = (event: PointerEvent) => {
 			if (!scrollbarTrack || !scrollbarThumb || scrollbarTrack.dataset.scrollable !== "true") return;
 			event.preventDefault();
+			userScrollGeneration++;
 			scrollbarTrack.setPointerCapture(event.pointerId);
 			if (event.target !== scrollbarThumb) scrollToPointer(event.clientY);
 			scrollbarDrag = {
@@ -1225,6 +1231,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			// paste, double word-delete, etc). keyup/keypress fall through to
 			// xterm's own default handling for that event type.
 			if (event.type === "keyup" || event.type === "keypress") return true;
+			if (term.buffer.active.type === "normal" && (event.key === "PageUp" || event.key === "PageDown")) userScrollGeneration++;
 			if (isTerminalSearchShortcut(event)) {
 				consumeTerminalShortcut(event);
 				setSearchOpen(true);
@@ -1817,6 +1824,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			// way it scrolls in a raw terminal. Scroll xterm's viewport locally; the
 			// pane never sees these bytes. Requires scrollback > 0 (see Terminal opts).
 			if (term.modes.mouseTrackingMode === "none" && term.buffer.active.type === "normal") {
+				userScrollGeneration++;
 				term.scrollLines(lines);
 				return false;
 			}
@@ -1929,12 +1937,16 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		const showLatestOutput = () => {
 			try {
 				term.scrollToBottom();
-				// Hidden output can leave the offscreen DOM scrollbar stale even
-				// after xterm's logical viewport moves. Synchronize it before either
-				// the first-load cover or retained-cache container is revealed.
-				const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
-				if (!viewport) return;
-				viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+				const buffer = term.buffer.active;
+				if (buffer.type === "normal") {
+					const core = (term as XtermInternal)._core;
+					// The public method scrolls relative to cached pixel geometry.
+					// Repair the canonical position if the hidden viewport clamped
+					// it, then synchronize the absolute pixel position without easing.
+					if (buffer.viewportY !== buffer.baseY) core?._bufferService?.scrollLines(buffer.baseY - buffer.viewportY);
+					core?._viewport?._sync?.();
+					core?._viewport?.scrollToLine?.(buffer.baseY, true);
+				}
 				scheduleScrollbarUpdate();
 			} catch (error) {
 				console.warn("Unable to show latest terminal output", error);
@@ -1944,6 +1956,10 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		let cancelActivationPreparation: (() => void) | null = null;
 		const prepareForActivation = (): Promise<void> => {
 			cancelActivationPreparation?.();
+			const startingScrollGeneration = userScrollGeneration;
+			const followUnlessUserScrolled = () => {
+				if (startingScrollGeneration === userScrollGeneration) showLatestOutput();
+			};
 			// Before the hidden paint frames, so the revealed frame is drawn by WebGL.
 			webglLease.activate();
 			return new Promise((resolve) => {
@@ -1969,12 +1985,12 @@ export function XtermTerminal(props: XtermTerminalProps) {
 
 				const finishAcrossPaintFrames = () => {
 					if (finished) return;
-					showLatestOutput();
+					followUnlessUserScrolled();
 					firstFrame = requestAnimationFrame(() => {
 						firstFrame = null;
 						// Reconcile after the settled fit, then remain hidden through a
 						// second frame so Chromium composites the final viewport.
-						showLatestOutput();
+						followUnlessUserScrolled();
 						paintFrame = requestAnimationFrame(() => {
 							paintFrame = null;
 							finish();

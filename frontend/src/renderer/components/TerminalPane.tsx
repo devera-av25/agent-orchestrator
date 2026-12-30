@@ -304,12 +304,16 @@ function parkTerminal(entry: CachedTerminalEntry, parking: HTMLDivElement): void
 
 function showTerminal(entry: CachedTerminalEntry, slot: HTMLDivElement): void {
 	entry.activationId += 1;
+	const returningFromParking = entry.activationPhase === "parked";
 	// Do not hide a retained terminal while it crosses xterm's two paint-frame
 	// preparation cycle: that made every return to a tab flash blank.
 	entry.container.style.width = "100%";
 	entry.container.style.height = "100%";
 	slot.appendChild(entry.container);
 	setTerminalPhase(entry, "visible");
+	// Follow the live tail in the same commit as the no-blank-frame reveal.
+	// Async activation fitting must not be the first chance to restore it.
+	if (returningFromParking) entry.terminal?.showLatestOutput();
 }
 
 function CachedTerminalPortal({

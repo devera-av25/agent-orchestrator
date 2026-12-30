@@ -310,14 +310,12 @@ test.describe("retained terminal viewport", () => {
 			expect(sample.atBottom).toBe(true);
 			expect(Math.round(sample.bufferBottomDelta)).toBeLessThanOrEqual(1);
 		}
+		// Wait for the actual frame as well as the mutation observer's sample.
+		await expect.poll(async () => (await revealFramePhases(page)).at(-1)).toBe("visible");
 		const firstRevealFrames = await revealFramePhases(page);
-		expect(firstRevealFrames).toContain("revealed");
-		expect(
-			firstRevealFrames.filter((phase) => phase === "revealed").length,
-		).toBeGreaterThanOrEqual(2);
-		expect(firstRevealFrames.indexOf("revealed")).toBeLessThan(
-			firstRevealFrames.indexOf("visible"),
-		);
+		// The retained terminal now skips the formerly blank preparation phases.
+		expect(firstRevealFrames.at(-1)).toBe("visible");
+		expect(firstRevealFrames.slice(0, -1).every(phase => phase === "parked")).toBe(true);
 		const sixStats = await muxStats(page);
 		for (const handle of [handleA, handleB, handleC, handleD, handleE, handleF]) {
 			expect(sixStats.opens[handle]).toBe(1);

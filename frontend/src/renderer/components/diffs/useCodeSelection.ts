@@ -364,11 +364,14 @@ export function useCodeSelection(containerRef: RefObject<HTMLElement | null>, on
 			if (next || current) for (const host of hosts()) if (host.shadowRoot) redraws.observe(host.shadowRoot, { childList: true, subtree: true });
 			// A rebuild that replaced the selected rows drops the browser's
 			// selection (and the drag or shift+click anchor with it); put it
-			// back and read it again next frame.
+			// back and publish the restored range in the same frame.
 			if (!next && current && restoredFor !== current.snapshot && restoreCodeSelection(current.host, current.snapshot)) {
 				restoredFor = current.snapshot;
-				schedule();
-				return;
+				next = readCodeSelection(current.host, pressed);
+				if (!next) {
+					schedule();
+					return;
+				}
 			}
 			restoredFor = null;
 			publish(next);

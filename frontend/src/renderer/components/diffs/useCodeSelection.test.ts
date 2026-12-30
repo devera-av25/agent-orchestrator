@@ -523,9 +523,9 @@ describe("code selection capture scheduling", () => {
 		expect(ask).not.toHaveBeenCalled();
 		hook.unmount(); container.remove(); frame.mockRestore();
 	});
-	it("republishes the fresh range after an identical-row rebuild so the toolbar can act", () => {
+	it.each([false, true])("republishes the fresh range in the first frame after an identical-row rebuild (restore needed: %s)", restoreNeeded => {
 		const host = surface([{ rows: [[1, "context", "one", 1], [2, "context", "two", 2]] }]);
-		select(host, rowAt(host, 0, 0), rowAt(host, 0, 1), 3);
+		const native = selectRange(host, rowAt(host, 0, 0).firstChild!, 0, rowAt(host, 0, 1).firstChild!, 3);
 		let callback: FrameRequestCallback | undefined;
 		const frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((next) => { callback = next; return 1; });
 		const deliver = vi.fn();
@@ -539,7 +539,8 @@ describe("code selection capture scheduling", () => {
 		for (const column of host.shadowRoot!.querySelectorAll("[data-content]")) {
 			column.replaceChildren(...[...column.children].map((child) => child.cloneNode(true)));
 		}
-		select(host, rowAt(host, 0, 0), rowAt(host, 0, 1), 3);
+		if (restoreNeeded) native.removeAllRanges();
+		else select(host, rowAt(host, 0, 0), rowAt(host, 0, 1), 3);
 		// The redraw (observed) or the restored selection (selectionchange) schedules
 		// the next capture; run one frame and read what it publishes.
 		act(() => { document.dispatchEvent(new Event("selectionchange")); const next = callback; callback = undefined; next?.(0); });

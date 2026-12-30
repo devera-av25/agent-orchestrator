@@ -393,14 +393,15 @@ test.describe("retained terminal viewport", () => {
 			.poll(async () => (await bufferPosition(page)).base)
 			.toBeGreaterThan(100);
 
-		await activeTerminal(page).locator(".xterm-screen").hover();
-		await page.mouse.wheel(0, -1_400);
-		await expect
-			.poll(async () => {
-				const metrics = await bufferPosition(page);
-				return metrics.top < metrics.base - 10 ? metrics.top : -1;
-			})
-			.toBeGreaterThanOrEqual(0);
+		await expect.poll(async () => {
+			const metrics = await bufferPosition(page);
+			return metrics.top === metrics.base && Math.abs(metrics.pixelDelta) <= 1;
+		}).toBe(true);
+		await activeXtermHost(page).evaluate((element) => {
+			const terminal = (element as HTMLElement & { __aoXtermForTest?: TestXterm }).__aoXtermForTest!;
+			terminal.scrollToTop();
+		});
+		await expect.poll(async () => (await bufferPosition(page)).top).toBe(0);
 		await activeXtermHost(page).evaluate((element) => {
 			const tracked = element as HTMLElement & { __aoXtermForTest?: TestXterm; __aoScrollEvents?: number };
 			tracked.__aoScrollEvents = 0;

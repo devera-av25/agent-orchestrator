@@ -31,7 +31,7 @@ function keyboardSelection({ outerViewport = false } = {}) {
 	}
 	const host = document.createElement("diffs-container"); scope.append(host); document.body.append(viewport);
 	const root = host.attachShadow({ mode: "open" }); root.textContent = "selected code";
-	const text = root.firstChild!;
+	let text = root.firstChild!;
 	let live = true, endOffset = 8, top = 80;
 	Object.assign(root, { getSelection: () => live ? {
 		anchorNode: text, anchorOffset: 0, focusNode: text, focusOffset: endOffset,
@@ -47,7 +47,13 @@ function keyboardSelection({ outerViewport = false } = {}) {
 	const listeners = new Set<() => void>();
 	const store: CodeSelectionSource = { get: () => selection, subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); } };
 	const dismiss = vi.fn(() => { selection = null; for (const listener of listeners) listener(); });
-	return { scope, viewport, host, store, dismiss, offscreen() { top = -100; }, changed() { endOffset = 4; }, clearNative() { live = false; } };
+	return { scope, viewport, host, store, dismiss, offscreen() { top = -100; }, changed() { endOffset = 4; }, clearNative() { live = false; }, replaceBeforeRender() {
+		root.textContent = "selected code";
+		text = root.firstChild!;
+		const textRange = document.createRange(); textRange.setStart(text, 0); textRange.setEnd(text, 8);
+		vi.spyOn(textRange, "getBoundingClientRect").mockReturnValue(new DOMRect(80, top, 120, 20));
+		selection = { ...selection!, textRange };
+	} };
 }
 
 describe("SelectionAskButton", () => {
@@ -71,6 +77,13 @@ describe("SelectionAskButton", () => {
 		act(() => useKeybindingsStore.setState({ overrides: {} }));
 		expect(fireEvent.keyDown(selected.host, { key: "l", ...primary })).toBe(false);
 		expect(onAsk).toHaveBeenCalledTimes(2);
+	});
+	it("uses the fresh restored range before React processes the store notification", () => {
+		const selected = keyboardSelection(), onAsk = vi.fn();
+		render(<SelectionAskButton onAsk={onAsk} source={selected.store} />);
+		selected.replaceBeforeRender();
+		expect(fireEvent.keyDown(selected.host, { key: "l", ctrlKey: true })).toBe(false);
+		expect(onAsk).toHaveBeenCalledOnce();
 	});
 	it("reports a rejected click and keyboard request without discarding the selection", () => {
 		const onAsk = vi.fn(() => false);

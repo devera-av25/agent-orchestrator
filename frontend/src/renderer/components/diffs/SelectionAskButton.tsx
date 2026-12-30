@@ -43,7 +43,9 @@ export function SelectionAskButton({ onAsk, onDismiss, source }: {
 	const submitted = useRef<CodeSelection | null>(null);
 	const [accepted, setAccepted] = useState<CodeSelection | null>(null);
 	const dismissedEscapePress = useRef(false);
+	const placedSelection = useRef<CodeSelection | null>(null);
 	const activate = useCallback(() => {
+		const selection = source.get();
 		if (!selection || selection.dragging || submitted.current === selection) return;
 		submitted.current = selection;
 		try {
@@ -53,7 +55,7 @@ export function SelectionAskButton({ onAsk, onDismiss, source }: {
 			submitted.current = null;
 			throw error;
 		}
-	}, [selection, onAsk]);
+	}, [source, onAsk]);
 	useLayoutEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.defaultPrevented || isDialogOrMenuOpen()) return;
@@ -65,10 +67,11 @@ export function SelectionAskButton({ onAsk, onDismiss, source }: {
 				key: event.key, code: event.code, ctrl: event.ctrlKey,
 				meta: event.metaKey, shift: event.shiftKey, alt: event.altKey,
 			}, isMacPlatform(), useKeybindingsStore.getState().overrides);
+			const selection = source.get();
 			const button = buttonRef.current;
 			if ((!escape && !add) || !selection || selection.dragging || !button || submitted.current === selection) return;
 			const geometry = placement(selection, button);
-			if (!geometry.connected || !geometry.position.visible || getComputedStyle(button).visibility === "hidden") return;
+			if (!geometry.connected || !geometry.position.visible || (placedSelection.current === selection && getComputedStyle(button).visibility === "hidden")) return;
 			const origin = event.composedPath()[0];
 			let target = origin instanceof Element ? origin : document.activeElement;
 			if (target === document.body || target === document.documentElement) target = document.activeElement;
@@ -108,7 +111,7 @@ export function SelectionAskButton({ onAsk, onDismiss, source }: {
 			document.removeEventListener("keyup", release, true);
 			window.removeEventListener("blur", blur);
 		};
-	}, [selection, activate, onDismiss]);
+	}, [source, activate, onDismiss]);
 	// Geometry is independent of the code capture store and the Pierre surface.
 	useLayoutEffect(() => {
 		const button = buttonRef.current;
@@ -125,6 +128,7 @@ export function SelectionAskButton({ onAsk, onDismiss, source }: {
 			button.style.left = `${position.left}px`;
 			button.style.top = `${position.top}px`;
 			button.style.visibility = position.visible && connected ? "visible" : "hidden";
+			placedSelection.current = selection;
 		};
 		const schedule = () => { if (!disposed) frame ??= requestAnimationFrame(place); };
 		const resize = new ResizeObserver(schedule);

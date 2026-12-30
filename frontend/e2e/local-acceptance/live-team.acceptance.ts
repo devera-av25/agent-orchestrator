@@ -65,7 +65,7 @@ test("isolated real team routing, independent locks and continuity", async ({ pa
 	expect(health.workingDirectory).toBe(root);
 	expect(new Set(Object.values(ids)).size).toBe(3);
 	await installFakeBridge(page, { daemonPort: port, locale: "en" });
-	await page.goto(`/projects/${project}?view=team`);
+	await page.goto(`/#/projects/${project}?view=team`);
 	await expect(page.getByRole("heading", { name: new RegExp(project) })).toBeVisible();
 	const message = page.getByLabel("Message", { exact: true });
 	await expect(message).toBeVisible();

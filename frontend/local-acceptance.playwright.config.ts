@@ -19,7 +19,7 @@ export default defineConfig({
 	use: { baseURL: `http://127.0.0.1:${port}`, trace: "off", screenshot: "off", video: "off" },
 	webServer: {
 		command: `npm run dev:web -- --port ${port} --host 127.0.0.1 --strictPort`,
-		env: { AO_DEV_API_TARGET: `http://127.0.0.1:${daemon}`, VITE_AO_TEAMS: "1" },
+		env: { AO_DEV_API_TARGET: `http://127.0.0.1:${daemon}`, VITE_AO_TEAMS: "on" },
 		port,
 		reuseExistingServer: false,
 		timeout: 120_000,

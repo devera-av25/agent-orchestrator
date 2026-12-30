@@ -106,10 +106,10 @@ def regression(full):
         paths = ["ProjectTeamChat", "ProjectTeamWorkflow", "GlobalWorkforce", "ProjectTeamRoster",
                  "team-routing", "workforce-routing", "team-continuity", "execution-routing",
                  "team-workflow-initialization", "usage-report"]
-        checks += [("Focused team and UI regressions", ["npm", "test", "--", *paths], frontend)]
+        checks += [("Focused team and UI regressions", ["npm", "test", "--", *paths, "TeamExecutionPolicy"], frontend)]
     results = [run_command(label, cmd, cwd, env) for label, cmd, cwd in checks]
     if full:
-        results.append(run_command("Renderer browser regression", ["npm", "run", "test:e2e:renderer"], frontend,
+        results.append(run_command("Complete renderer browser regression", ["npm", "run", "test:e2e"], frontend,
                                    {**env, "CI": "true", "AO_E2E_PORT": str(available_port())}))
     return results
 

@@ -79,11 +79,14 @@ export function SelectionAskButton({ onAsk, onDismiss, source }: {
 			// Accept the owning region itself, without claiming sibling controls.
 			const keyboardScope = selection.host?.closest("[data-code-selection-keyboard-scope]");
 			const onSurface = Boolean(target && (target === keyboardScope || target === selection.viewport ||
-				(surface && (surface.contains(target) || event.composedPath().includes(surface)))));
+				(surface && (surface.contains(target) || event.composedPath().includes(surface) ||
+					// Chromium may focus the scrollable review container above the
+					// clipping surface after a native drag.
+					(target.contains(surface) && /(auto|scroll)/.test(getComputedStyle(target).overflowY))))));
 			const liveRange = selection.host && codeSelectionRange(selection.host);
 			const matches = selectionRangesEqual(liveRange ?? undefined, selection.textRange);
 			const documentTarget = !target || target === document.body || target === document.documentElement;
-			if (!toolbarFocused && (!matches || (!onSurface && !documentTarget))) return;
+			if (!toolbarFocused && (!matches || (!onSurface && !documentTarget && !(escape && keyboardScope?.contains(target) && !target?.closest("button, a, [role=button], [role=tab]"))))) return;
 			if (toolbarFocused && !matches && liveRange && !liveRange.collapsed) return;
 			if (escape && !event.repeat) {
 				dismissedEscapePress.current = true;

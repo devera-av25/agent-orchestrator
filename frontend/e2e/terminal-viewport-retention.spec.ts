@@ -60,14 +60,19 @@ type TestXterm = {
 		};
 	};
 	getSelection: () => string;
-	options: { fontSize: number };
+	options: { fontSize: number; scrollbar?: { width?: number; showScrollbar?: boolean } };
+	_core: { _viewport: { _scrollableElement: {
+		getScrollPosition(): { scrollTop: number };
+		getScrollDimensions(): { scrollHeight: number; height: number };
+		onScroll(listener: (event: { scrollTopChanged: boolean }) => void): { dispose: () => void };
+	} } };
 	selectLines: (start: number, end: number) => void;
 	scrollToTop: () => void;
 };
 
 type RevealSample = {
 	atBottom: boolean;
-	domBottomDelta: number;
+	bufferBottomDelta: number;
 	fontSize: number;
 	scrollTop: number;
 	viewportY: number;
@@ -84,8 +89,18 @@ function activeTerminal(page: Page): Locator {
 	return page.getByTestId("session-terminal-slot").getByTestId("session-terminal");
 }
 
-function activeViewport(page: Page): Locator {
-	return activeTerminal(page).locator(".xterm-viewport");
+function activeXtermHost(page: Page): Locator {
+	return activeTerminal(page).locator("[aria-label='Session terminal']");
+}
+
+function bufferPosition(page: Page) {
+	return activeXtermHost(page).evaluate((element) => {
+		const term = (element as HTMLElement & { __aoXtermForTest?: TestXterm }).__aoXtermForTest;
+		if (!term) return { base: 0, top: 0, pixelDelta: Infinity };
+		const scroll = term._core._viewport._scrollableElement;
+		const { scrollHeight, height } = scroll.getScrollDimensions();
+		return { base: term.buffer.active.baseY, top: term.buffer.active.viewportY, pixelDelta: scrollHeight - height - scroll.getScrollPosition().scrollTop };
+	});
 }
 
 function activeBufferAtBottom(page: Page): Promise<boolean> {
@@ -114,22 +129,23 @@ async function observeNextReveal(container: Locator): Promise<void> {
 		state.__aoRevealFrames = framePhases;
 		const captureVisibleSample = () => {
 			const host = element.querySelector<HTMLElement>("[aria-label='Session terminal']");
-			const viewport = host?.querySelector<HTMLElement>(".xterm-viewport");
 			const terminal = (host as (HTMLElement & { __aoXtermForTest?: TestXterm }) | null)
 				?.__aoXtermForTest;
 			if (
 				(element as HTMLElement).style.visibility === "hidden" ||
 				(element as HTMLElement).dataset.terminalActivationPhase !== "visible" ||
-				!viewport ||
 				!terminal
 			) {
 				return;
 			}
+			const scroll = terminal._core._viewport._scrollableElement;
+			const { scrollHeight, height } = scroll.getScrollDimensions();
+			const scrollTop = scroll.getScrollPosition().scrollTop;
 			samples.push({
-				atBottom: terminal.buffer.active.viewportY === terminal.buffer.active.baseY,
-				domBottomDelta: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+				atBottom: Math.abs(scrollHeight - height - scrollTop) <= 1,
+				bufferBottomDelta: terminal.buffer.active.baseY - terminal.buffer.active.viewportY,
 				fontSize: terminal.options.fontSize,
-				scrollTop: viewport.scrollTop,
+				scrollTop,
 				viewportY: terminal.buffer.active.viewportY,
 			});
 		};
@@ -170,7 +186,10 @@ async function settledRevealSamples(page: Page): Promise<RevealSample[]> {
 }
 
 async function openSession(page: Page, title: string): Promise<void> {
-	await page.getByRole("button", { name: `Open ${title}`, exact: true }).click();
+	const button = title === "Project orchestrator"
+		? page.getByRole("button", { name: /^Open fake-proj orchestrator ·/ })
+		: page.getByRole("button", { name: `Open ${title}`, exact: true });
+	await button.click();
 	await expect(activeTerminal(page)).toBeVisible();
 	await expect(
 		page
@@ -216,24 +235,23 @@ test.describe("retained terminal viewport", () => {
 		const scrollbar = activeTerminal(page).locator(".terminal-scrollbar");
 		await expect(scrollbar).toHaveAttribute("data-scrollable", "true");
 		await expect
-			.poll(() => activeViewport(page).evaluate((element) => element.scrollHeight - element.clientHeight))
-			.toBeGreaterThan(500);
+			.poll(async () => (await bufferPosition(page)).base)
+			.toBeGreaterThan(100);
 		const metrics = await host.evaluate((element) => {
-			const viewport = element.querySelector<HTMLElement>(".xterm-viewport")!;
 			const terminal = (element as HTMLElement & { __aoXtermForTest?: TestXterm }).__aoXtermForTest!;
 			terminal.scrollToTop();
 			return {
-				reservation: (terminal as unknown as { _core: { viewport: { scrollBarWidth: number } } })._core.viewport
-					.scrollBarWidth,
-				scrollRange: viewport.scrollHeight - viewport.clientHeight,
+				reservation: terminal.options.scrollbar?.width,
+				showScrollbar: terminal.options.scrollbar?.showScrollbar,
+				scrollRange: terminal.buffer.active.baseY,
 			};
 		});
 		expect(metrics).toMatchObject({
 			reservation: 7,
+			showScrollbar: true,
 		});
-		expect(metrics.scrollRange).toBeGreaterThan(500);
+		expect(metrics.scrollRange).toBeGreaterThan(100);
 
-		const viewport = activeViewport(page);
 		const thumb = scrollbar.locator(".terminal-scrollbar__thumb");
 		const box = await thumb.boundingBox();
 		expect(box).not.toBeNull();
@@ -241,7 +259,7 @@ test.describe("retained terminal viewport", () => {
 		await page.mouse.down();
 		await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height * 3, { steps: 8 });
 		await page.mouse.up();
-		await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+		await expect.poll(async () => (await bufferPosition(page)).top).toBeGreaterThan(0);
 
 		await page.evaluate((handleId) => window.__aoFakeTerminalMux!.emit(handleId, "\x1b[?1049hTUI screen"), handleA);
 		await expect(scrollbar).toHaveAttribute("data-scrollable", "false");
@@ -253,10 +271,9 @@ test.describe("retained terminal viewport", () => {
 		page,
 	}) => {
 		await installHarness(page);
-		const viewport = activeViewport(page);
 		await expect
-			.poll(() => viewport.evaluate((element) => element.scrollHeight - element.clientHeight))
-			.toBeGreaterThan(500);
+			.poll(async () => (await bufferPosition(page)).base)
+			.toBeGreaterThan(100);
 
 		await activeTerminal(page)
 			.locator("[aria-label='Session terminal']")
@@ -288,7 +305,7 @@ test.describe("retained terminal viewport", () => {
 		const firstRevealSamples = await settledRevealSamples(page);
 		for (const sample of firstRevealSamples) {
 			expect(sample.atBottom).toBe(true);
-			expect(Math.round(sample.domBottomDelta)).toBeLessThanOrEqual(1);
+			expect(Math.round(sample.bufferBottomDelta)).toBeLessThanOrEqual(1);
 		}
 		const firstRevealFrames = await revealFramePhases(page);
 		expect(firstRevealFrames).toContain("revealed");
@@ -341,7 +358,7 @@ test.describe("retained terminal viewport", () => {
 		for (const sample of resizedRevealSamples) {
 			expect(sample.fontSize).toBe(fontSizeAfter);
 			expect(sample.atBottom).toBe(true);
-			expect(Math.round(sample.domBottomDelta)).toBeLessThanOrEqual(1);
+			expect(Math.round(sample.bufferBottomDelta)).toBeLessThanOrEqual(1);
 		}
 		expect((await muxStats(page)).opens[handleA]).toBe(1);
 		await page.setViewportSize({ width: 1280, height: 800 });
@@ -362,7 +379,7 @@ test.describe("retained terminal viewport", () => {
 		const bottomRevealSamples = await settledRevealSamples(page);
 		for (const sample of bottomRevealSamples) {
 			expect(sample.atBottom).toBe(true);
-			expect(Math.round(sample.domBottomDelta)).toBeLessThanOrEqual(1);
+			expect(Math.round(sample.bufferBottomDelta)).toBeLessThanOrEqual(1);
 		}
 		expect((await muxStats(page)).opens[handleA]).toBe(1);
 	});
@@ -371,26 +388,23 @@ test.describe("retained terminal viewport", () => {
 		page,
 	}) => {
 		await installHarness(page);
-		const viewport = activeViewport(page);
 		await expect
-			.poll(() => viewport.evaluate((element) => element.scrollHeight - element.clientHeight))
-			.toBeGreaterThan(500);
+			.poll(async () => (await bufferPosition(page)).base)
+			.toBeGreaterThan(100);
 
 		await activeTerminal(page).locator(".xterm-screen").hover();
 		await page.mouse.wheel(0, -1_400);
 		await expect
 			.poll(async () => {
-				const metrics = await viewport.evaluate((element) => ({
-					max: element.scrollHeight - element.clientHeight,
-					top: element.scrollTop,
-				}));
-				return metrics.top < metrics.max - 100 ? metrics.top : -1;
+				const metrics = await bufferPosition(page);
+				return metrics.top < metrics.base - 10 ? metrics.top : -1;
 			})
 			.toBeGreaterThanOrEqual(0);
-		await viewport.evaluate((element) => {
-			(element as HTMLElement & { __aoScrollEvents?: number }).__aoScrollEvents = 0;
-			element.addEventListener("scroll", () => {
-				const tracked = element as HTMLElement & { __aoScrollEvents?: number };
+		await activeXtermHost(page).evaluate((element) => {
+			const tracked = element as HTMLElement & { __aoXtermForTest?: TestXterm; __aoScrollEvents?: number };
+			tracked.__aoScrollEvents = 0;
+			tracked.__aoXtermForTest!._core._viewport._scrollableElement.onScroll(event => {
+				if (!event.scrollTopChanged) return;
 				tracked.__aoScrollEvents = (tracked.__aoScrollEvents ?? 0) + 1;
 			});
 		});
@@ -431,14 +445,11 @@ test.describe("retained terminal viewport", () => {
 			window.__aoFakeTerminalMux!.emit(handleId, "\r\nA output during return");
 		}, handleA);
 		await expect.poll(() => activeBufferAtBottom(page)).toBe(true);
-		await expect
-			.poll(() => activeViewport(page).evaluate((element) => {
-				const max = Math.max(0, element.scrollHeight - element.clientHeight);
-				return Math.round(max - element.scrollTop);
-			}))
-			.toBeLessThanOrEqual(1);
+		await expect.poll(async () => {
+			return Math.abs((await bufferPosition(page)).pixelDelta);
+		}).toBeLessThanOrEqual(1);
 		expect(
-			await activeViewport(page).evaluate(
+			await activeXtermHost(page).evaluate(
 				(element) => (element as HTMLElement & { __aoScrollEvents?: number }).__aoScrollEvents ?? 0,
 			),
 		).toBeLessThanOrEqual(3);
@@ -474,7 +485,7 @@ test.describe("retained terminal viewport", () => {
 
 	test("handles empty and short replay, blocks hidden input, and retains xterm through reconnect", async ({ page }) => {
 		await installHarness(page);
-		const originalViewport = activeViewport(page);
+		const originalViewport = activeXtermHost(page);
 		await originalViewport.evaluate((element) => element.setAttribute("data-reconnect-instance", "a"));
 		await activeTerminal(page).locator(".xterm-screen").hover();
 		await page.mouse.wheel(0, -1_400);
@@ -538,9 +549,9 @@ test.describe("retained terminal viewport", () => {
 		expect(returnStats.resizes[handleA][returnResizeIndex].cols).toBeGreaterThan(0);
 		expect(returnStats.resizes[handleA][returnResizeIndex].rows).toBeGreaterThan(0);
 		expect(returnStats.resizePhases[handleA][returnResizeIndex]).toBe("visible");
-		await expect(activeViewport(page)).toHaveAttribute("data-reconnect-instance", "a");
+		await expect(activeXtermHost(page)).toHaveAttribute("data-reconnect-instance", "a");
 		await expect(page.getByTestId("terminal-replay-cover")).toHaveCount(0);
-		await expect(activeViewport(page)).toHaveAttribute("data-reconnect-instance", "a");
+		await expect(activeXtermHost(page)).toHaveAttribute("data-reconnect-instance", "a");
 		const afterReconnectSelection = await activeTerminal(page)
 			.locator("[aria-label='Session terminal']")
 			.evaluate((element) => {
@@ -611,7 +622,7 @@ test.describe("retained terminal viewport", () => {
 		expect(samples.length).toBeGreaterThan(0);
 		for (const sample of samples) {
 			expect(sample.atBottom).toBe(true);
-			expect(Math.round(sample.domBottomDelta)).toBeLessThanOrEqual(1);
+			expect(Math.round(sample.bufferBottomDelta)).toBeLessThanOrEqual(1);
 		}
 	});
 });

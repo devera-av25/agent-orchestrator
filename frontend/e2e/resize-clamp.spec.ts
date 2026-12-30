@@ -64,7 +64,7 @@ test("sidebar drag stops at its minimum width instead of collapsing", async ({ p
 	// The explicit toggle still collapses. The default width now sits at the
 	// label-fit floor, so a drag to the floor may change nothing and persist
 	// nothing; if it did persist, it must be the floor.
-	await page.keyboard.press("ControlOrMeta+b");
+	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).last().click();
 	await expect(sidebar).toHaveAttribute("data-state", "collapsed");
 	const stored = await page.evaluate(() => window.localStorage.getItem("ao-sidebar-w"));
 	expect([null, String(Number.parseFloat(floor ?? ""))]).toContain(stored);

@@ -24,7 +24,7 @@ test("opens, selects, and closes standalone shell terminals from the tab strip",
 	// title attribute falls back to the label once the strip truncates it.
 	// Scoped to the terminal panel: the sidebar carries the same session name.
 	const sessionTab = page
-		.getByTestId("terminal")
+		.getByRole("tablist", { name: "Open terminals" })
 		.getByRole("tab", { name: /^Build screenshot-ready dashboard data/ });
 	await sessionTab.click();
 	await expect(sessionTab).toHaveAttribute("aria-selected", "true");

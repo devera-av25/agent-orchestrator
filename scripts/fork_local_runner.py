@@ -127,6 +127,13 @@ def browser_environment():
             "AO_E2E_PORT": str(available_port())}
 
 
+# This test was renamed to match the actual CI policy contract (hidden
+# before a PR). Preserve exact failed-test selection for pre-rename reports.
+BROWSER_TEST_RENAMES = {
+    "255f8aefc3acd995fbf2-e733e6c71879164b5631": "255f8aefc3acd995fbf2-d2e68594e1784b0c3d1a",
+}
+
+
 def failed_browser_ids(path):
     data = json.loads(Path(path).read_text())
     ids = data.get("failedTests") if isinstance(data, dict) else None
@@ -166,7 +173,13 @@ def renderer_browser(source=None):
         if REPORT is None:
             raise RuntimeError("Targeted browser recheck requires a diagnostic report")
         source = Path(source).expanduser()
-        ids = failed_browser_ids(source)
+        original_ids = failed_browser_ids(source)
+        ids = {BROWSER_TEST_RENAMES.get(item, item) for item in original_ids}
+        if len(ids) != len(original_ids):
+            raise ValueError("Renamed browser test IDs collide")
+        REPORT.data["browser_recheck_renames"] = {
+            item: BROWSER_TEST_RENAMES[item] for item in original_ids if item in BROWSER_TEST_RENAMES
+        }
         REPORT.copy(source, "browser-recheck-source.json")
         output.mkdir(parents=True, exist_ok=True)
         (output / ".last-run.json").write_text(json.dumps(

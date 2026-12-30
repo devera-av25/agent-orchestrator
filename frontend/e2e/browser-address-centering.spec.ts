@@ -5,7 +5,7 @@ async function expectAddressBelowInspectorTabs(page: Page) {
 	await expect
 		.poll(async () => {
 			const tabs = await page.locator("#inspector .session-inspector__tablist").boundingBox();
-			const address = await page.getByTestId("browser-address-bar").boundingBox();
+			const address = await page.getByTestId("browser-address-bar").locator("input").boundingBox();
 			if (!tabs || !address) return false;
 			return address.y >= tabs.y + tabs.height;
 		})
@@ -18,7 +18,7 @@ test("@P0 browser address stays below the inspector tabs across window widths", 
 	await openInspectorPanel(page, "browser");
 	for (const width of [1440, 1100, 960]) {
 		await page.setViewportSize({ width, height: 720 });
-		await expect(page.getByTestId("browser-address-bar")).toBeVisible();
+		await expect(page.getByTestId("browser-address-bar").locator("input")).toBeVisible();
 		await expectAddressBelowInspectorTabs(page);
 	}
 });

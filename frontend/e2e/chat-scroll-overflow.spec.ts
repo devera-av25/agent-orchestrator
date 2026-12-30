@@ -90,7 +90,9 @@ test.beforeEach(async ({ page }) => {
 
 test("chat minimap does not make the session pane scroll horizontally", async ({ page }) => {
 
-	// The inspector is closed by default, so minimap markers are available.
+	// The minimap deliberately hides when there is insufficient gutter space.
+	await page.setViewportSize({ width: 1800, height: 900 });
+	await expect(page.getByTestId("chat-conversation-minimap")).toHaveAttribute("aria-hidden", "false");
 
 	const marker = page.locator("[data-chat-scroll-marker]").first();
 	await expect(marker).toBeVisible();

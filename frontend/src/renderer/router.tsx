@@ -6,6 +6,7 @@ import { setPendingInputReveal } from "./lib/navigate-to-session";
 import { dismissHoverCards } from "./components/ui/hover-card";
 import { routeTree } from "./routeTree.gen";
 import { reportRouteError, isRouteCancellation } from "./components/RouteErrorCapture";
+import { trackForwardHistory } from "./components/TitlebarNav";
 import { useUiStore } from "./stores/ui-store";
 
 export function AppPendingFallback() {
@@ -57,6 +58,7 @@ export function createAppRouter(queryClient: QueryClient) {
 		defaultPreloadStaleTime: 0,
 		scrollRestoration: true,
 	});
+	trackForwardHistory(router.history);
 	router.history.subscribe(({ action, location }) => {
 		setPendingInputReveal(action.type === "PUSH" ? location.state.inputNotification?.nonce : undefined);
 	});

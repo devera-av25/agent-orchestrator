@@ -378,13 +378,13 @@ class BrowserRecheckTest(unittest.TestCase):
         import json
         import tempfile
         from unittest.mock import patch
-        from fork_local_runner import renderer_browser
+        from fork_local_runner import renderer_browser, BROWSER_TEST_RENAMES
         from fork_local_reports import Report
-        test_id = "a"*20+"-"+"b"*20
+        old_id, test_id = next(iter(BROWSER_TEST_RENAMES.items()))
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             source = root / ".last-run.json"
-            original = json.dumps({"failedTests": [test_id]})
+            original = json.dumps({"failedTests": [old_id]})
             source.write_text(original)
             report = Report(root, "recheck-browser", destination=root / "downloads")
             def fake_run(label, args, cwd, env, **kwargs):
@@ -404,6 +404,7 @@ class BrowserRecheckTest(unittest.TestCase):
                 self.assertNotIn("--list", run.call_args_list[1].args[1])
             self.assertEqual(source.read_text(), original)
             self.assertEqual(report.data["browser_recheck_count"], 1)
+            self.assertEqual(report.data["browser_recheck_renames"], {old_id: test_id})
 
     def test_recheck_aborts_if_discovered_ids_change(self):
         import json

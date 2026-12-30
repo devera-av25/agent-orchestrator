@@ -54,7 +54,7 @@ test("project board route: brand clears the macOS titlebar cluster and stays rea
 	await expect(page.getByText("Projects", { exact: true })).toBeVisible();
 
 	// In-app nav to /projects/:id (a hard load boots the router at the board).
-	await page.getByRole("button", { name: "Open ao-demo board" }).click();
+	await page.getByRole("button", { name: "ao-demo", exact: true }).click();
 	// The active project row marks itself aria-current=page once navigation lands.
 	await expect(page).toHaveURL(/projects\/ao-demo/);
 
@@ -71,7 +71,7 @@ test("brand stays put and readable when navigating board → session", async ({ 
 	const disclosure = page.getByRole("button", { name: "Toggle ao-demo sessions" });
 	if (await disclosure.getAttribute("aria-expanded") === "false") await disclosure.click();
 	await page.getByRole("button", { name: "Open Build screenshot-ready dashboard data" }).click();
-	await expect(page.getByRole("button", { name: "Board", exact: true })).toBeVisible();
+	await expect(page).toHaveURL(/sessions\/demo-working/);
 
 	const sessionBrandBox = await brand(page).boundingBox();
 	expect(sessionBrandBox).not.toBeNull();

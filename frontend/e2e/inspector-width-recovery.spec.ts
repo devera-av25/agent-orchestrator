@@ -51,7 +51,7 @@ test("@P0 Browser grows back after a narrow-window tab switch", async ({ page })
 	await page.goto("/#/projects/ao-demo/sessions/demo-working");
 	const inspector = await openInspector(page);
 	await openInspectorPanel(page, "browser");
-	const address = page.getByTestId("browser-address-bar");
+	const address = page.getByTestId("browser-address-bar").locator("input");
 	await expect(address).toBeVisible();
 
 	const wide = await narrowSwitchAndWiden(page, inspector, address);
@@ -89,7 +89,7 @@ test("@P0 Browser grows back when the sidebar collapses after the window narrowe
 	await page.goto("/#/projects/ao-demo/sessions/demo-working");
 	await openInspector(page);
 	await openInspectorPanel(page, "browser");
-	const address = page.getByTestId("browser-address-bar");
+	const address = page.getByTestId("browser-address-bar").locator("input");
 	await expect(address).toBeVisible();
 	await settledInspectorWidth(page);
 
@@ -99,7 +99,7 @@ test("@P0 Browser grows back when the sidebar collapses after the window narrowe
 	await page.setViewportSize({ width: 990, height: 720 });
 	await expect.poll(() => inspectorWidth(page)).toBeLessThan(301);
 	await expect.poll(() => isBelowTabs(page, address)).toBe(true);
-	await page.keyboard.press("ControlOrMeta+b");
+	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).last().click();
 	await expect(page.locator('[data-slot="sidebar"]')).toHaveAttribute("data-state", "collapsed");
 	expect(await settledInspectorWidth(page)).toBeGreaterThan(300);
 	await expect.poll(() => isBelowTabs(page, address)).toBe(true);
@@ -110,10 +110,10 @@ test("@P0 toggling the sidebar leaves the Browser rail's width alone", async ({ 
 	await page.goto("/#/projects/ao-demo/sessions/demo-working");
 	await openInspector(page);
 	await openInspectorPanel(page, "browser");
-	await expect(page.getByTestId("browser-address-bar")).toBeVisible();
+	await expect(page.getByTestId("browser-address-bar").locator("input")).toBeVisible();
 	const before = await settledInspectorWidth(page);
 
-	await page.keyboard.press("ControlOrMeta+b");
+	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).last().click();
 	await expect(page.locator('[data-slot="sidebar"]')).toHaveAttribute("data-state", "collapsed");
 	expect(Math.abs((await settledInspectorWidth(page)) - before)).toBeLessThanOrEqual(1);
 });

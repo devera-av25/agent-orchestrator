@@ -5036,6 +5036,12 @@ export function Timeline({
 		let captured;
 		try { captured = captureExcerptSnapshot(annotationBody(source), selectedRange, message.text); }
 		catch { drop(); return; }
+		// Chromium can focus the scrollable log on mouse-down. Release that
+		// incidental focus after a genuine text drag, leaving keyboard selection
+		// and interactive children alone.
+		if (event?.type === "pointerup" && document.activeElement === scroller.current) {
+			scroller.current?.blur();
+		}
 		text = captured.text;
 		const dismissed = dismissedSelection.current;
 		if (dismissed && dismissed.excerpt.messageId === messageId && dismissed.excerpt.revision === revision &&

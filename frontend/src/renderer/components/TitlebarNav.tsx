@@ -29,17 +29,32 @@ const noDragStyle = isMac
 // the forward entries (the new index is the tip); BACK/FORWARD/GO only move
 // within it. After a mid-stack reload the tip resets to the current entry —
 // forward greys out rather than dangle on entries we can no longer see.
+const forwardTips = new WeakMap<object, number>();
+
+// Install at router creation, not titlebar mount: pending routes can temporarily
+// unmount the shell and must not lose the forward history tip.
+export function trackForwardHistory(history: ReturnType<typeof useRouter>["history"]) {
+  if (forwardTips.has(history)) return;
+  forwardTips.set(history, history.location.state.__TSR_index);
+  history.subscribe(({ location, action }) => {
+    const index = location.state.__TSR_index;
+    forwardTips.set(history, action.type === "PUSH" ? index : Math.max(forwardTips.get(history) ?? index, index));
+  });
+}
+
 export function useCanGoForward(): boolean {
-  const router = useRouter();
-  const [canGoForward, setCanGoForward] = useState(false);
+  const { history } = useRouter();
+  const index = history.location.state.__TSR_index;
+  const [canGoForward, setCanGoForward] = useState(index < (forwardTips.get(history) ?? index));
   useEffect(() => {
-    let tip = router.history.location.state.__TSR_index;
-    return router.history.subscribe(({ location, action }) => {
+    let tip = forwardTips.get(history) ?? history.location.state.__TSR_index;
+    setCanGoForward(history.location.state.__TSR_index < tip);
+    return history.subscribe(({ location, action }) => {
       const index = location.state.__TSR_index;
-      tip = action.type === "PUSH" ? index : Math.max(tip, index);
+      tip = forwardTips.get(history) ?? (action.type === "PUSH" ? index : Math.max(tip, index));
       setCanGoForward(index < tip);
     });
-  }, [router]);
+  }, [history]);
   return canGoForward;
 }
 

@@ -40,10 +40,25 @@ async function openWithDeadHost(page: Page, deleteStatus = 204) {
 					lab.deleted.push(decodeURIComponent(match[1]));
 					return { status: lab.deleteStatus, headers: { "content-type": "application/json" }, body: lab.deleteStatus === 204 ? "" : JSON.stringify({ error: "unavailable" }) };
 				}
+				if (request.method === "GET" && request.path === "/api/cloud/v1/me/hosts") {
+					return { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ hosts: listed }) };
+				}
 				return { status: 404, headers: { "content-type": "application/json" }, body: "{}" };
 			},
 		};
 	}, { dead: DEAD, deleteStatus });
+	// Also intercept the browser fallback, so a missing preload bridge cannot
+	// accidentally reach a real cloud service during this renderer fixture.
+	await page.route(`${CLOUD}/api/cloud/v1/me/hosts**`, async route => {
+		const method = route.request().method();
+		const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, DELETE, OPTIONS", "access-control-allow-headers": "authorization, content-type" };
+		if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
+		if (method === "DELETE") {
+			await page.evaluate(id => (window as unknown as { __lab: Lab }).__lab.deleted.push(id), DEAD.hostId);
+			return route.fulfill({ status: deleteStatus, headers, ...(deleteStatus === 204 ? {} : { json: { error: "unavailable" } }) });
+		}
+		return route.fulfill({ status: 200, headers, json: { hosts: [DEAD] } });
+	});
 	await page.route("http://127.0.0.1:8080/api/v1/settings", (route) => route.fulfill({ json: { cloudControlPlaneUrl: CLOUD } }));
 	await page.goto("/");
 	await expect(page.getByRole("button", { name: `Retry ${DEAD.label}` })).toBeVisible();
@@ -101,7 +116,7 @@ test("a removal Orchestrator Cloud refuses keeps the host and says why @T0", asy
 	const dialog = page.getByRole("dialog", { name: `Remove ${DEAD.label}?` });
 	await dialog.getByRole("button", { name: "Remove" }).click();
 	await expect(dialog.getByRole("alert")).toContainText("(503)");
-	expect((await lab(page)).removed).toEqual([]);
+	expect(await lab(page)).toMatchObject({ deleted: [DEAD.hostId], removed: [] });
 	await dialog.getByRole("button", { name: "Cancel" }).click();
 	await expect(page.getByRole("button", { name: `Retry ${DEAD.label}` })).toBeVisible();
 });

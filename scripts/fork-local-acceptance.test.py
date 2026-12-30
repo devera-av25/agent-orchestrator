@@ -280,5 +280,88 @@ class RunnerTest(unittest.TestCase):
             self.assertNotIn(key, env)
 
 
+class ReportTest(unittest.TestCase):
+    def test_preserves_stdout_stderr_exit_and_archive(self):
+        import json
+        import sys
+        import tempfile
+        import zipfile
+        from fork_local_reports import Report
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            report = Report(root, "quick", destination=root / "downloads")
+            console = io.StringIO()
+            with redirect_stdout(console), report.capture():
+                code = report.command("Failure fixture", [sys.executable, "-c",
+                    "import sys; print('normal output'); print('actual failure', file=sys.stderr); sys.exit(7)"],
+                    root, None, 10)
+            self.assertEqual(code, "FAIL")
+            self.assertIn("actual failure", console.getvalue())
+            archive = report.finish("FAIL", 1, {"FAIL": 1})
+            with zipfile.ZipFile(archive) as bundle:
+                summary = json.loads(bundle.read("summary.json"))
+                self.assertEqual(summary["stages"][0]["exit_code"], 7)
+                self.assertIn(b"actual failure", bundle.read(summary["stages"][0]["log"]))
+                self.assertIn(b"normal output", bundle.read("run.log"))
+                self.assertIn("SUMMARY.md", bundle.namelist())
+
+    def test_timeout_has_diagnostic_and_blocked_status(self):
+        import sys
+        import tempfile
+        from fork_local_reports import Report
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            report = Report(root, "quick", destination=root / "downloads")
+            with redirect_stdout(io.StringIO()), report.capture():
+                status = report.command("Timeout fixture", [sys.executable, "-u", "-c",
+                    "import time; print('before timeout'); time.sleep(30)"], root, None, 0.5)
+            self.assertEqual(status, "BLOCKED")
+            row = report.data["stages"][0]
+            self.assertIn("Timed out", row["detail"])
+            self.assertIn("before timeout", (report.path / row["log"]).read_text())
+
+    def test_existing_collection_never_runs_tests_or_follows_symlink(self):
+        import tempfile
+        import zipfile
+        from unittest.mock import patch
+        from fork_local_reports import Report
+        from fork_local_runner import automated
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            existing = root / "frontend" / "test-results" / "failing-case"
+            existing.mkdir(parents=True)
+            (existing / "error-context.md").write_text("failure snapshot")
+            (existing / "unrelated.txt").write_text("not diagnostic")
+            (existing.parent / "linked-case").symlink_to(existing, target_is_directory=True)
+            report = Report(root, "collect-existing", destination=root / "downloads")
+            self.assertEqual(report.collect_existing(), 1)
+            archive = report.finish("COLLECTED", 0)
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertEqual(bundle.read("existing-browser/failing-case/error-context.md"), b"failure snapshot")
+                self.assertNotIn("existing-browser/failing-case/unrelated.txt", bundle.namelist())
+                self.assertFalse(any("linked-case" in name for name in bundle.namelist()))
+            with patch("fork_local_runner.ROOT", root), patch("fork_local_runner.regression") as regression, \
+                    patch("fork_local_runner.live") as live, redirect_stdout(io.StringIO()):
+                self.assertEqual(automated("collect-existing", False, {}, root / "downloads"), 0)
+                regression.assert_not_called()
+                live.assert_not_called()
+
+    def test_browser_summary_preserves_failure_and_retry_names(self):
+        import json
+        import tempfile
+        from fork_local_reports import Report
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            report = Report(root, "full", destination=root / "downloads")
+            (report.path / "browser-results.json").write_text(json.dumps({"suites":[{"specs":[
+                {"file":"e2e/fixture.spec.ts","line":1,"title":"test target",
+                 "tests":[{"status":"unexpected","results":[{"errors":[{"message":"Expected visible"}]}]}]}]}]}))
+            report.finish("FAIL", 1)
+            summary = (report.path / "SUMMARY.md").read_text()
+            self.assertIn("e2e/fixture.spec.ts", summary)
+            self.assertIn("Expected visible", summary)
+
+
 if __name__ == "__main__":
     unittest.main()
+

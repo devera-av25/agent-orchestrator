@@ -673,3 +673,40 @@ remain in the printed acceptance directory for diagnosis. Native subscription
 allowance is consumed only in the explicit live mode. Existing project-specific
 read-only verifier commands above still work and remain useful to inspect
 historical parallel workflow and queue receipts without new turns.
+
+
+### Acceptance diagnostic bundles
+
+Every automated run creates a private, uniquely named
+`~/Downloads/ao-acceptance-YYYYMMDD-HHMMSS-*` directory before executing tests.
+The console remains visible. Each subprocess's combined stdout/stderr is also
+recorded in a numbered log, with the command, elapsed time, exit code, and
+PASS/FAIL/BLOCKED outcome in `summary.json`. The runner checkpoints after each
+stage. A finished run, including a handled user interrupt, also writes
+`SUMMARY.md`, `run.log`, browser JSON results (when Playwright produces them),
+and a sibling ZIP suitable for review. An abruptly killed process may leave a
+partial report folder without a ZIP; no completed stage is relabeled as passed.
+
+The renderer and live Playwright suites write artifacts into the new report,
+so subsequent runs do not overwrite the prior run's evidence. Browser JSON
+includes failed/flaky tests, errors and retries. The offline disposable daemon
+log is copied before its temporary profile is removed. The native live profile
+is not archived; its path appears in the run log. Reports never intentionally
+collect authentication state, application data directories, or environment
+variable values. Raw logs and browser snapshots can contain test text and local
+paths; review the ZIP before sharing. No report is automatically uploaded.
+
+For an older run that did not capture console output, recover the surviving
+browser error snapshots and Playwright last-run metadata without running a
+single test, accessing the daemon, or making a model turn:
+
+```sh
+python3 scripts/fork-local-acceptance.py --collect-existing
+```
+
+This copies only existing `frontend/test-results/*/error-context.md` files and
+`frontend/test-results/.last-run.json` into a new report. Snapshot files may
+include retries and stale artifacts. Lost terminal logs cannot be recovered
+by this command, and the collected report does not certify prior test outcomes.
+An optional `--report-dir /path/to/folder` changes the parent directory for
+automated and collection reports.

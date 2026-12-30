@@ -8,11 +8,14 @@ import subprocess
 import tempfile
 import time
 import uuid
+import traceback
+from fork_local_reports import Report
 from urllib.error import HTTPError
 from urllib.request import Request, ProxyHandler, HTTPRedirectHandler, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS = {"codex": "codex", "agy": "agy", "claude": "claude-code"}
+REPORT = None
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -78,8 +81,11 @@ def model_pair(models, disabled=()):
 def run_command(label, command, cwd, env=None, timeout=1800):
     print(f"RUN: {label}", flush=True)
     try:
-        result = subprocess.run(command, cwd=cwd, env=env or clean_env(), timeout=timeout, check=False)
-        status = "PASS" if result.returncode == 0 else "FAIL"
+        if REPORT is not None:
+            status = REPORT.command(label, command, cwd, env or clean_env(), timeout)
+        else:
+            result = subprocess.run(command, cwd=cwd, env=env or clean_env(), timeout=timeout, check=False)
+            status = "PASS" if result.returncode == 0 else "FAIL"
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"Blocked: {exc}")
         status = "BLOCKED"
@@ -110,8 +116,12 @@ def regression(full):
     results = [run_command(label, cmd, cwd, env) for label, cmd, cwd in checks]
     if full:
         results.append(offline_restart())
-        results.append(run_command("Complete renderer browser regression", ["npm", "run", "test:e2e"], frontend,
-                                   {**env, "CI": "true", "AO_E2E_PORT": str(available_port())}))
+        browser_args = ["npm", "run", "test:e2e"]
+        browser_env = {**env, "CI": "true", "AO_E2E_PORT": str(available_port())}
+        if REPORT:
+            browser_args += ["--", "--reporter=list,json", "--output", str(REPORT.path / "browser-artifacts")]
+            browser_env["PLAYWRIGHT_JSON_OUTPUT_FILE"] = str(REPORT.path / "browser-results.json")
+        results.append(run_command("Complete renderer browser regression", browser_args, frontend, browser_env))
     return results
 
 
@@ -209,6 +219,8 @@ def offline_restart():
             return "BLOCKED"
         finally:
             daemon.stop()
+            if REPORT:
+                REPORT.copy(profile / "daemon.log", "offline-daemon.log")
 
 
 def stable_snapshot(request, project, ids):
@@ -318,8 +330,14 @@ def live(verifier):
                "AO_ACCEPTANCE_SESSIONS": json.dumps(ids), "AO_ACCEPTANCE_MODELS": json.dumps([a, b, effort, other]),
                "AO_ACCEPTANCE_DESTINATION": target, "AO_ACCEPTANCE_OUTPUT": str(profile / "browser"),
                "AO_DEV_API_TARGET": f"http://127.0.0.1:{daemon.port}"}
-        results.append(run_command("Live group-chat renderer and native receipt tests", ["npx", "--no-install", "playwright", "test",
-                    "--config", "local-acceptance.playwright.config.ts"], ROOT / "frontend", env, timeout=900))
+        browser_args = ["npx", "--no-install", "playwright", "test",
+                        "--config", "local-acceptance.playwright.config.ts"]
+        if REPORT:
+            browser_args += ["--reporter=list,json"]
+            env["PLAYWRIGHT_JSON_OUTPUT_FILE"] = str(REPORT.path / "live-browser-results.json")
+            env["AO_ACCEPTANCE_OUTPUT"] = str(REPORT.path / "live-browser-artifacts")
+        results.append(run_command("Live group-chat renderer and native receipt tests", browser_args,
+                                   ROOT / "frontend", env, timeout=900))
         for label, passed in list(verifier["continuity_checks"](project, request, run, True)) + list(verifier["usage_checks"](project, request)):
             print_check(label, passed)
             results.append("PASS" if passed else "FAIL")
@@ -344,7 +362,7 @@ def print_check(label, passed):
     print(f"{'PASS' if passed else 'FAIL'}: {label}", flush=True)
 
 
-def automated(mode, allow_live, verifier):
+def _automated(mode, allow_live, verifier):
     if mode == "live" and not allow_live:
         print("BLOCKED: live mode requires --allow-live; no model turns")
         return 2
@@ -361,5 +379,49 @@ def automated(mode, allow_live, verifier):
                 results.append("BLOCKED")
     elif mode == "full":
         print("SKIPPED: real provider turns (add --allow-live)")
-    print("Acceptance checks:", ", ".join(f"{name}={results.count(name)}" for name in ("PASS", "FAIL", "BLOCKED")))
+    counts = {name: results.count(name) for name in ("PASS", "FAIL", "BLOCKED")}
+    if REPORT:
+        REPORT.data["gate_counts"] = counts
+        REPORT.save()
+    print("Acceptance checks:", ", ".join(f"{name}={value}" for name, value in counts.items()))
     return 1 if "FAIL" in results else 2 if "BLOCKED" in results else 0
+
+
+def automated(mode, allow_live, verifier, destination=None):
+    global REPORT
+    if mode == "live" and not allow_live:
+        return _automated(mode, allow_live, verifier)
+    try:
+        REPORT = Report(ROOT, mode, allow_live, destination)
+    except OSError as exc:
+        print(f"BLOCKED: cannot create diagnostic report: {exc}")
+        return 2
+    report = REPORT
+    code = 2
+    status = "BLOCKED"
+    try:
+        with report.capture():
+            print(f"Saving diagnostic evidence to: {report.path}", flush=True)
+            if mode == "collect-existing":
+                collected = report.collect_existing()
+                code = 0 if collected else 2
+                status = "COLLECTED" if collected else "BLOCKED"
+                print(f"Existing browser artifacts collected: {collected} (no tests run)", flush=True)
+            else:
+                code = _automated(mode, allow_live, verifier)
+                status = {0: "PASS", 1: "FAIL", 2: "BLOCKED"}[code]
+    except KeyboardInterrupt:
+        code, status = 130, "INTERRUPTED"
+    except Exception:
+        with report.capture():
+            traceback.print_exc()
+        code, status = 2, "BLOCKED"
+    finally:
+        REPORT = None
+        try:
+            report.finish(status, code, report.data.get("gate_counts"))
+        except (OSError, RuntimeError) as exc:
+            print(f"BLOCKED: report finalization failed: {exc}; files remain in {report.path}")
+            if code == 0:
+                code = 2
+    return code

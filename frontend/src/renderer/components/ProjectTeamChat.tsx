@@ -7,6 +7,8 @@ import { safeTeamSettings, routeSettingsMatch } from "../lib/team-routing";
 import { useSettings } from "../hooks/useSettings";
 import { TeamExecutionPolicy } from "./TeamExecutionPolicy";
 import { applyExecutionRoute, chooseExecutionAccount, effectiveExecutionPolicy, policyProvider, resolveExecutionRoute, type ExecutionPolicy, type ExecutionPolicyOverride } from "../lib/execution-routing";
+import { chooseHandoffAccount, continuityText, handoffRequested, idleForHandoff, localTeamSession, originalTeamText } from "../lib/team-continuity";
+import type { NativeTeamModel } from "../lib/team-routing";
 import { ProjectTeamRouting } from "./ProjectTeamRouting";
 import { ProjectTeamUsage } from "./ProjectTeamUsage";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -37,7 +39,7 @@ type Composer = {
 	lastRecipient?: string;
 	forwarding?: boolean;
  planDraft?: string;
-	receipt?: { target: string; text: string; group: boolean; id: string; secure?: boolean; autoRoute?: boolean; policy?: ExecutionPolicy };
+	receipt?: { target: string; text: string; group: boolean; id: string; secure?: boolean; autoRoute?: boolean; policy?: ExecutionPolicy; accountId?: string; wireText?: string };
  executionOverride?: {member: string; policy: ExecutionPolicyOverride};
 };
 const initialComposer: Composer = { group: true, target: "", draft: "", pending: false, notice: "" };
@@ -100,7 +102,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	const readyToLaunch = Boolean(workspace && dormant && !list.isError && !list.isLoading && (members.length<32 || members.some(m=>m.id===dormant.id)) && launchAccounts.data?.some(a=>subscriptionAccount(a)&&(!launchProvider||a.provider===launchProvider)&&(!launchAccount||a.id===launchAccount)));
 
 	const providerCatalog = useQuery({queryKey:["team-provider-catalog"], enabled:Boolean(workspace), retry:false, queryFn:async()=>{const {data,error}=await apiClient.GET("/api/v1/agents");if(error||!data)throw new Error(t("team.routeUnavailable"));return data;}});
- const visible = panel ? [] : group ? recent : recent.filter((session) => session.id === target);
+ const visible = panel ? [] : group ? recent : recent.filter((session) => session.id === target || (dormant && session.teamMemberId === dormant.id));
 	const historyQuery = (sessionID: string) => ({
 		queryKey: ["team-chat-page", project.id, sessionID],
 		queryFn: async () => {
@@ -147,7 +149,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	let policyError = "";
 	try {
 		if(identity) policy = effectiveExecutionPolicy(project.id,identity,composer.executionOverride?.member===identity ? composer.executionOverride.policy : undefined);
-		if(selected && policyProvider(policy) && policyProvider(policy)!==teamProviderForHarness(selected.harness)) policyError=t("team.routeUnavailable");
+		if(selected && !(auto && handoffRequested(draft)) && policyProvider(policy) && policyProvider(policy)!==teamProviderForHarness(selected.harness)) policyError=t("team.routeUnavailable");
 	} catch { policyError=t("team.executionSaveFailed"); }
 	const routePreview = useQuery({
 		queryKey: ["team-live-models", target], enabled: Boolean(workspace && selected && snapshot?.controller==="ready" && draft.trim() && !panel), retry:false,
@@ -155,7 +157,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	});
 	let preview: ReturnType<typeof resolveExecutionRoute> | undefined;
 	try {
-		if(workspace && snapshot && routePreview.data && routeSettingsMatch(routePreview.data.selected,snapshot.settings)) preview=resolveExecutionRoute(draft,teamProviderForHarness(selected?.harness??"")??"codex",routePreview.data.models.filter(m=>!preferences.settings?.harnessDefaults?.[teamHarnessForProvider(teamProviderForHarness(selected?.harness??"")??"codex")]?.disabledModels?.includes(m.id)),snapshot.settings,policy);
+		if(workspace && !(auto && handoffRequested(draft)) && snapshot && routePreview.data && routeSettingsMatch(routePreview.data.selected,snapshot.settings)) preview=resolveExecutionRoute(draft,teamProviderForHarness(selected?.harness??"")??"codex",routePreview.data.models.filter(m=>!preferences.settings?.harnessDefaults?.[teamHarnessForProvider(teamProviderForHarness(selected?.harness??"")??"codex")]?.disabledModels?.includes(m.id)),snapshot.settings,policy);
 	} catch { /* exact error is checked at dispatch */ }
 
 	const blocker = pending ? t("team.chatSending")
@@ -241,36 +243,83 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 		const autoRoute = retry?.autoRoute ?? auto;
 		const secure = retry?.secure ?? Boolean(workspace || policy.provider || policy.model || policy.effort);
 		const executionPolicy = retry?.policy ?? policy;
-		update({ receipt: { target, text, group, id, secure, autoRoute, policy:executionPolicy }, pending: true, notice: "" });
+		update({ receipt: { ...retry, target, text, group, id, secure, autoRoute, policy:executionPolicy }, pending: true, notice: "" });
 		let sessionId = target;
-		let requestedAccountId: string | undefined;
+		let requestedAccountId = retry?.accountId;
+		let wireText = retry?.wireText ?? text;
  let provider: TeamProvider = teamProviderForHarness(selected?.harness ?? "") ?? "codex";
 		try {
-			if (dormant) {
-				// Only Send may create a conversation. Check a subscription before
-				// binding or launching; no automatic retries or provider fallback.
+			const logicalMember = dormant ?? (auto && selected && handoffRequested(text) && snapshot?.controller !== "busy" ? byID.get(selected.teamMemberId ?? "") : undefined);
+			if (logicalMember && (!retry?.wireText || dormant || retry?.accountId)) {
 				const {data: accounts,error: accountError} = await apiClient.GET("/api/v1/agents/accounts",{params:{query:{cached:true}}});
-				const account = chooseExecutionAccount(accounts?.accounts??[],executionPolicy,launchProvider||undefined,launchAccount||undefined);
-				if(accountError||!account) throw new Error(t("team.subscriptionRequired"));
-				requestedAccountId=account.id;
- provider=account.provider as TeamProvider;
-				const {data: fresh,error: readError} = await apiClient.GET("/api/v1/projects/{id}",{params:{path:{id:project.id}}});
-				if(readError||fresh?.status!=="ok"||!fresh.project||"resolveError" in fresh.project||fresh.project.id!==project.id) throw new Error(t("team.chatLoadFailed"));
-				const p = fresh.project;
-				const roster = p.config?.teamMembers ?? [];
-				if(!roster.some(m=>m.id===dormant.id)) {
-					const {data:saved,error:saveError}=await apiClient.PUT("/api/v1/projects/{id}/config",{params:{path:{id:p.id}},body:{baseRevision:p.configRevision,config:{...p.config,teamMembers:[...roster,dormant]}}});
-					if(saveError||!saved?.project) throw new Error(apiErrorMessage(saveError,t("team.saveFailed")));
-					queryClient.setQueryData(["project",p.id],saved.project);
-				} else if(roster.find(m=>m.id===dormant.id)?.archived) throw new Error(t("team.chatArchived"));
-				const {data:created,error:launchError}=await apiClient.POST("/api/v1/orchestrators/delegate",{body:{projectId:p.id,brief:"",teamMemberId:dormant.id,clientRequestId:id,agent:teamHarnessForProvider(provider),mode:"chat",approvalMode:"accept-edits",accountId:account.id}});
-				if(launchError||!created?.workerId) throw new Error(apiErrorMessage(launchError,t("team.resumeFailed")));
-				sessionId=created.workerId;
-				update({target:sessionId, receipt:{target:sessionId,text,group,id,secure,autoRoute,policy:executionPolicy}});
+				const all = accounts?.accounts??[];
+				if(accountError) throw new Error(t("team.subscriptionRequired"));
+				const source = selected ?? recent.find(s=>localTeamSession(s,project.id,logicalMember.id));
+				const sourceProvider = teamProviderForHarness(source?.harness??"");
+				const explicit = launchProvider||undefined;
+				const locked = policyProvider(executionPolicy);
+				let account = chooseExecutionAccount(all,executionPolicy,explicit,requestedAccountId||launchAccount||undefined);
+				// A normal automatic request remains on its existing native session
+				// unless a verified alternative is materially better or a lock requires it.
+				if(!retry?.accountId && ((source && (auto || explicit || locked || launchAccount)) || new Set(all.filter(subscriptionAccount).map(a=>a.provider)).size>1)) {
+					const binding = source ? await apiClient.GET("/api/v1/agents/accounts/sessions/{sessionId}",{params:{path:{sessionId:source.id}}}) : undefined;
+					const existing = binding && !binding.error && sourceProvider ? all.find(a=>a.id===binding.data?.[sourceProvider]) : undefined;
+					const catalogs = new Map<TeamProvider,NativeTeamModel[]>();
+					for(const candidate of new Set(all.filter(subscriptionAccount).map(a=>a.provider as TeamProvider))) {
+						const harness=teamHarnessForProvider(candidate);
+						const result=await apiClient.GET("/api/v1/agents/{agent}/models",{params:{path:{agent:harness},query:{catalogOnly:true}}});
+						if(result.error||!result.data?.models) continue;
+						catalogs.set(candidate,result.data.models.filter(m=>!m.unavailableReason&&!preferences.settings?.harnessDefaults?.[harness]?.disabledModels?.includes(m.id)).map(m=>({id:m.id,displayName:m.label,default:Boolean(m.isDefault),efforts:m.efforts,defaultEffort:m.defaultEffort})));
+					}
+					const recommended=chooseHandoffAccount(all,executionPolicy,text,catalogs,existing,explicit,launchAccount||undefined);
+					if(auto && source && (!existing || !recommended) && (!locked || locked===sourceProvider)) account=undefined;
+					else account=recommended;
+					if(auto && source && (account?.id===existing?.id || (account?.provider===sourceProvider && !launchAccount))) account=undefined;
+				}
+				if(!account && dormant) throw new Error(t("team.subscriptionRequired"));
+				if(!account && locked && locked!==sourceProvider) throw new Error(t("team.routeUnavailable"));
+				if(account) {
+					requestedAccountId=account.id;
+					provider=account.provider as TeamProvider;
+					if(source && sourceProvider!==provider && !retry?.wireText) {
+						// Never silently transplant work or an active turn. A separate
+						// native conversation only receives bounded historical excerpts.
+						if(!handoffRequested(text)) throw new Error(t("team.handoffReadOnly"));
+						const freshSource=await historyQuery(source.id).queryFn();
+						wireText=continuityText(text,source,freshSource,project.id,logicalMember.id,group);
+					}
+					update({receipt:{target,text,group,id,secure,autoRoute,policy:executionPolicy,accountId:requestedAccountId,wireText}});
+					const {data: fresh,error: readError} = await apiClient.GET("/api/v1/projects/{id}",{params:{path:{id:project.id}}});
+					if(readError||fresh?.status!=="ok"||!fresh.project||"resolveError" in fresh.project||fresh.project.id!==project.id) throw new Error(t("team.chatLoadFailed"));
+					const p = fresh.project;
+					const roster = p.config?.teamMembers ?? [];
+					if(!roster.some(m=>m.id===logicalMember.id)) {
+						const {data:saved,error:saveError}=await apiClient.PUT("/api/v1/projects/{id}/config",{params:{path:{id:p.id}},body:{baseRevision:p.configRevision,config:{...p.config,teamMembers:[...roster,logicalMember]}}});
+						if(saveError||!saved?.project) throw new Error(apiErrorMessage(saveError,t("team.saveFailed")));
+						queryClient.setQueryData(["project",p.id],saved.project);
+					} else if(roster.find(m=>m.id===logicalMember.id)?.archived) throw new Error(t("team.chatArchived"));
+					const reusable = source && sourceProvider!==provider && !retry?.wireText
+						? recent.filter(s=>s.id!==source.id&&localTeamSession(s,project.id,logicalMember.id)&&teamProviderForHarness(s.harness)===provider)
+						: [];
+					let destination: string | undefined;
+					for(const candidate of reusable) {
+						const binding=await apiClient.GET("/api/v1/agents/accounts/sessions/{sessionId}",{params:{path:{sessionId:candidate.id}}});
+						if(binding.error||binding.data?.[provider]!==requestedAccountId) continue;
+						const history=await historyQuery(candidate.id).queryFn();
+						if(idleForHandoff(history,candidate.id)&&safeTeamSettings(history.settings)) { destination=candidate.id; break; }
+					}
+					if(destination) sessionId=destination;
+					else {
+						const {data:created,error:launchError}=await apiClient.POST("/api/v1/orchestrators/delegate",{body:{projectId:p.id,brief:"",teamMemberId:logicalMember.id,clientRequestId:id,agent:teamHarnessForProvider(provider),mode:"chat",approvalMode:"accept-edits",accountId:account.id}});
+						if(launchError||!created?.workerId) throw new Error(apiErrorMessage(launchError,t("team.resumeFailed")));
+						sessionId=created.workerId;
+					}
+					update({target:sessionId, receipt:{target:sessionId,text,group,id,secure,autoRoute,policy:executionPolicy,accountId:requestedAccountId,wireText}});
+				}
 			}
 			if (secure) {
 				const path = {sessionId};
-				if (!dormant && snapshot?.controller === "stopped") {
+				if (sessionId === target && !dormant && snapshot?.controller === "stopped") {
 					const {error} = await apiClient.POST("/api/v1/sessions/{sessionId}/resume-agent",{params:{path}});
 					if(error) throw new Error(apiErrorMessage(error,t("team.resumeFailed")));
 				}
@@ -278,10 +327,14 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 				for(let attempt=0;attempt<30;attempt++) {
 					const {data,error}=await apiClient.GET("/api/v1/sessions/{sessionId}/conversation",{params:{path,query:{limit:1}}});
 					if(!error&&data?.sessionId===sessionId&&(data.controller==="ready"||data.controller==="busy")){fresh=data;break;}
+					if(attempt===0 && sessionId!==target && data?.sessionId===sessionId && data.controller==="stopped" && safeTeamSettings(data.settings)) {
+						const resumed=await apiClient.POST("/api/v1/sessions/{sessionId}/resume-agent",{params:{path}});
+						if(resumed.error) throw new Error(t("team.resumeFailed"));
+					}
 					await new Promise(resolve=>setTimeout(resolve,1000));
 				}
 				if(!fresh||!safeTeamSettings(fresh.settings)) throw new Error(t("team.routeChanged"));
-				if(dormant || provider!=="codex" || !nativeSubscription(fresh)) {
+				if(requestedAccountId || dormant || provider!=="codex" || !nativeSubscription(fresh)) {
 					const [binding,accounts]=await Promise.all([
 						apiClient.GET("/api/v1/agents/accounts/sessions/{sessionId}",{params:{path}}),
 						apiClient.GET("/api/v1/agents/accounts",{params:{query:{cached:true}}}),
@@ -291,7 +344,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 				if(!preferences.settings||preferences.error) throw new Error(t("team.routeUnavailable"));
 				await applyExecutionRoute(sessionId,provider,text,executionPolicy,fresh,preferences.settings.harnessDefaults?.[teamHarnessForProvider(provider)]?.disabledModels??[]);
 			}
-			const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/conversation/messages", { params: { path: { sessionId }, }, body: { text, clientMessageId: id } });
+			const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/conversation/messages", { params: { path: { sessionId }, }, body: { text: wireText, clientMessageId: id } });
 			if (error || !data) throw new Error(apiErrorMessage(error, t("team.chatSendFailed")));
 			update({ draft: "", receipt: undefined, lastRecipient:sessionId, forwarding:false, executionOverride:undefined, ...(autoRoute ? {target:""} : {}), notice: t(data.state==="queued"?"team.chatQueued":"team.chatSent") });
 		} catch (error) {
@@ -375,15 +428,15 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 				<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
 					<span className="font-medium">{message.role === "user" ? ((message.clientMessageId?.startsWith("ao-team-group-workflow-") || message.clientMessageId?.startsWith("ao-team-group-readonly-")) ? t("team.workflowTitle") : t("team.you")) + " → @" + memberName(session) : memberName(session)}</span>
 					<span>{new Date(message.createdAt).toLocaleString()}</span>
-                    <span>{session.harness}</span>
+                    <span>{session.harness}</span>{message.role==="user" && message.text!==originalTeamText(message.text) ? <span>{t("team.handoffContext")}</span>:null}
 					{message.role === "assistant" && histories.get(session.id)?.turns?.find(turn => turn.id === message.turnId)?.model ? <span>{histories.get(session.id)?.turns?.find(turn => turn.id === message.turnId)?.model} {histories.get(session.id)?.turns?.find(turn => turn.id === message.turnId)?.reasoningEffort}</span> : null}
 					<Button size="sm" variant="quiet" type="button" onClick={() => void navigate({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: project.id, sessionId: session.id } })}>{t("team.openNamedChat", { name: memberName(session) })}</Button>
 					{group && message.role === "assistant" && !message.streaming ? <Button size="sm" variant="quiet" type="button" disabled={pending || planning} onClick={() => { update({ draft: (memberName(session) + ":\n" + message.text).slice(0, 4000), target: "", forwarding:true, notice: t("team.forwardPrepared", { name: memberName(session) }) }); }}>{t("team.forward")}</Button> : null}
 				</div>
 				{message.role === "user" && histories.get(session.id)?.turns?.find(turn=>turn.id===message.turnId)?.state==="queued" ? <div className="flex items-center gap-2"><span className="text-xs text-muted-foreground">{t("team.queued")}</span><Button size="sm" variant="quiet" disabled={pending} onClick={()=>void cancelQueued(session.id,message.turnId!)}>{t("team.queueCancel")}</Button>{canMoveEarlier(histories.get(session.id),message.turnId!)&&!message.clientMessageId?.startsWith(GROUP+"workflow-")&&!message.clientMessageId?.startsWith(GROUP+"readonly-") ? <Button size="sm" variant="quiet" disabled={pending} onClick={()=>void moveEarlier(session.id,message.turnId!)}>{t("team.queueMoveEarlier")}</Button>:null}</div>:null}
 				{workspace ? <ChatLinkProvider sessionId={session.id} onFileOpen={(path, line) => { useUiStore.getState().requestWorkspaceFileOpen(session.id, path, undefined, undefined, line); openChat(session.id); }}>
-					<ChatMarkdown text={message.text} inertImages linkPreviews={false} />
-				</ChatLinkProvider> : <p className="whitespace-pre-wrap break-words text-sm">{message.text}</p>}
+					<ChatMarkdown text={message.role === "user" ? originalTeamText(message.text) : message.text} inertImages linkPreviews={false} />
+				</ChatLinkProvider> : <p className="whitespace-pre-wrap break-words text-sm">{message.role === "user" ? originalTeamText(message.text) : message.text}</p>}
 			</div>)}
 			{rows.length === 0 && workspace ? <p className="text-sm text-muted-foreground">{t("team.chatNoMessages")}</p> : null}
 		</div>

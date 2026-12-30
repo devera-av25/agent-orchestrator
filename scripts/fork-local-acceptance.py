@@ -71,7 +71,7 @@ def message_checks(histories):
         matches = [
             (role, message) for role, snapshot in histories.items()
             for message in snapshot["messages"]
-            if message["role"] == "user" and marker in message.get("text", "")
+            if message["role"] == "user" and marker in message.get("text", "").split("\n\n[AO continuity context v1]\n", 1)[0]
         ]
         passed = False
         if len(matches) == 1:
@@ -405,6 +405,51 @@ def execution_checks(project, expected_model, expected_effort, expected_provider
 
 
 
+def continuity_checks(project, request=call):
+    marker = "\n\n[AO continuity context v1]\n"
+    found = {"CONTINUITY-SOURCE-001": [], "CONTINUITY-HANDOFF-001": []}
+    sessions = request("/sessions?" + urlencode({"project": project, "kind": "worker"}))["sessions"]
+    for session in sessions:
+        if session.get("projectId") != project or not session.get("teamMemberId"):
+            continue
+        history = request(session_route(session["id"], "/conversation?limit=100&outputLimit=64"))
+        turns = {turn["id"]: turn for turn in history.get("turns", [])}
+        for message in history.get("messages", []):
+            if message.get("role") != "user" or not (message.get("clientMessageId") or "").startswith("ao-team-group-"):
+                continue
+            body = message.get("text", "")
+            for tag in found:
+                if body.startswith(tag + ":"):
+                    turn = turns.get(message.get("turnId"), {})
+                    completed = turn.get("state") == "completed" and any(
+                        m.get("role") == "assistant" and m.get("turnId") == turn.get("id")
+                        and m.get("text") and not m.get("streaming") for m in history["messages"])
+                    found[tag].append((session, body, completed, "\n".join(m.get("text", "") for m in history["messages"] if m.get("role") == "assistant" and m.get("turnId") == turn.get("id") and not m.get("streaming"))))
+    for tag, rows in found.items():
+        yield f"Continuity: {tag} unique completed group receipt", len(rows) == 1 and rows[0][2]
+    a, b = found.values()
+    if len(a) != 1 or len(b) != 1:
+        yield "Continuity: same agent, distinct providers and bounded source context", False
+        yield "Continuity: destination recalls the source test value", False
+        return
+    source, source_body, _, source_reply = a[0]
+    destination, body, _, destination_reply = b[0]
+    try:
+        context = json.loads(body.split(marker, 1)[1])
+        valid = (source["teamMemberId"] == destination["teamMemberId"]
+                 and source["id"] != destination["id"]
+                 and source["harness"] != destination["harness"]
+                 and context["sourceSession"] == source["id"]
+                 and context["channel"] == "group"
+                 and any("CONTINUITY-SOURCE-001:" in e["request"] for e in context["exchanges"])
+                 and len(body.encode("utf-8")) <= 16384)
+    except (IndexError, KeyError, TypeError, ValueError):
+        valid = False
+    yield "Continuity: same agent, distinct providers and bounded source context", valid
+    nonce = "AO-CONTINUITY-BLUE-62"
+    yield "Continuity: destination recalls the source test value", nonce in source_body and nonce in source_reply and nonce not in body.split(marker, 1)[0] and nonce in destination_reply
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", help="Existing project ID, e.g. autoshorts")
@@ -419,10 +464,13 @@ def main():
     parser.add_argument("--unified", action="store_true", help="Verify the current project’s latest bounded collaboration without historical fixtures")
     parser.add_argument("--new-project", help="Also verify a fresh project with a completed NEW-PROJECT-TEST-001 read-only workflow")
     parser.add_argument("--execution-routing", action="store_true", help="Verify three tagged native execution receipts; use with --unified")
+    parser.add_argument("--continuity", action="store_true", help="Verify two completed cross-provider continuity receipts (no model turns); use with --unified")
     parser.add_argument("--locked-model")
     parser.add_argument("--locked-effort")
     parser.add_argument("--locked-harness", choices=("codex", "claude-code", "agy"))
     args = parser.parse_args()
+    if args.continuity and not args.unified:
+        parser.error("--continuity requires --unified")
     if args.execution_routing and (not args.unified or not args.locked_model or args.locked_effort is None or not args.locked_harness):
         parser.error("--execution-routing requires --unified, --locked-model, --locked-effort and --locked-harness")
     try:
@@ -434,6 +482,8 @@ def main():
                 checks += list(workforce_checks(call))
             if args.provider_inventory:
                 checks += list(provider_inventory_checks(call))
+            if args.continuity:
+                checks += list(continuity_checks(args.project))
             if args.execution_routing:
                 checks += list(execution_checks(args.project, args.locked_model, args.locked_effort, args.locked_harness))
             return 0 if print_checks(checks) else 1

@@ -199,5 +199,28 @@ class AcceptanceTest(unittest.TestCase):
         run["turnIds"][2]=run["turnIds"][1]
         self.assertFalse(next(acceptance.unified_checks("p",request))[1])
 
+    def test_continuity_receipts_and_scope(self):
+        sessions = [{"id":"s","projectId":"p","teamMemberId":"m","harness":"codex"},
+                    {"id":"d","projectId":"p","teamMemberId":"m","harness":"agy"}]
+        context = {"sourceSession":"s","channel":"group","exchanges":[{"request":"CONTINUITY-SOURCE-001: remember AO-CONTINUITY-BLUE-62","response":"AO-CONTINUITY-BLUE-62"}]}
+        def request(route):
+            if route.startswith("/sessions?"):
+                return {"sessions": sessions}
+            sid = route.split("/")[2]
+            text = ("CONTINUITY-SOURCE-001: remember AO-CONTINUITY-BLUE-62" if sid == "s" else
+                    "CONTINUITY-HANDOFF-001: recall\n\n[AO continuity context v1]\n" + acceptance.json.dumps(context))
+            return {"messages":[{"role":"user","turnId":sid,"clientMessageId":"ao-team-group-"+sid,"text":text},
+                                {"role":"assistant","turnId":sid,"text":"AO-CONTINUITY-BLUE-62"}],
+                    "turns":[{"id":sid,"state":"completed"}]}
+        self.assertTrue(all(ok for _,ok in acceptance.continuity_checks("p",request)))
+        sessions[1]["teamMemberId"]="other"
+        self.assertFalse(dict(acceptance.continuity_checks("p",request))["Continuity: same agent, distinct providers and bounded source context"])
+        sessions[1]["teamMemberId"]="m"
+        sessions[1]["harness"]="codex"
+        self.assertFalse(dict(acceptance.continuity_checks("p",request))["Continuity: same agent, distinct providers and bounded source context"])
+        sessions[1]["harness"]="agy"
+        context["channel"]="direct"
+        self.assertFalse(dict(acceptance.continuity_checks("p",request))["Continuity: same agent, distinct providers and bounded source context"])
+
 if __name__ == "__main__":
     unittest.main()

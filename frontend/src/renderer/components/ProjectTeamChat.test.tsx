@@ -381,3 +381,45 @@ it("keeps the workspace composer compact until advanced options are requested", 
  expect(mocks.post).not.toHaveBeenCalled();
  view.unmount();client.clear();
 });
+
+it("hands off an automatic read-only request to a verified alternate provider, preserving the same identity and channel", async () => {
+	const scoped=sessions.map(s=>({...s,projectId:"p"}));
+	const sourceSettings={approvalMode:"accept-edits" as const,model:"native",reasoningEffort:"high"};
+	const destinationSettings={...sourceSettings,model:"alternate"};
+	const completed=[{id:"a-turn",state:"completed"},{id:"a-dm",state:"completed"}] as Snapshot["turns"];
+	const accounts=[
+		{id:"source",provider:"codex",kind:"subscription",signedIn:true,loggedIn:true,limits:{windows:[{usedPercent:90}]}},
+		{id:"alternate",provider:"claude",kind:"subscription",signedIn:true,loggedIn:true,limits:{windows:[{usedPercent:5}]}},
+	];
+	mocks.get.mockImplementation(async (route,options)=>{
+		const path=options?.params?.path;
+		if(route==="/api/v1/sessions") return {data:{sessions:scoped}};
+		if(route==="/api/v1/settings/workforce") return {data:{revision:"v1",members:[]}};
+		if(route==="/api/v1/agents") return {data:{installed:[]}};
+		if(route==="/api/v1/agents/accounts") return {data:{accounts}};
+		if(route==="/api/v1/agents/accounts/sessions/{sessionId}") return {data:path.sessionId==="new"?{claude:"alternate"}:{codex:"source"}};
+		if(route==="/api/v1/agents/{agent}/models") return {data:{models:[{id:path.agent==="codex"?"native":"alternate",label:"Model",isDefault:true,efforts:["high"]}]}};
+		if(route==="/api/v1/projects/{id}") return {data:{status:"ok",project}};
+		if(route.endsWith("/conversation/models")) return {data:{selected:path.sessionId==="new"?destinationSettings:sourceSettings,models:[{id:path.sessionId==="new"?"alternate":"native",default:true,efforts:["high"]}]}};
+		if(path?.sessionId==="new") return {data:snapshot("new",{settings:destinationSettings})};
+		if(path?.sessionId==="a") return {data:snapshot("a",{settings:sourceSettings,turns:completed})};
+		return reply(route,options);
+	});
+	mocks.post.mockImplementation(async route=>route.endsWith("/delegate")?{data:{workerId:"new"}}:{data:{id:"turn"}});
+	const {client,view}=setup(true);
+	await screen.findByText("Architect recommendation");
+	fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Explain the architecture. Do not modify files."}});
+	const send=await screen.findByRole("button",{name:"Send group message to AI Architect"});
+	await waitFor(()=>expect(send).toBeEnabled());
+	expect(mocks.post).not.toHaveBeenCalled();
+	fireEvent.click(send);
+	await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(2));
+	expect(mocks.post.mock.calls[0][1].body).toMatchObject({projectId:"p",teamMemberId:"a",agent:"claude-code",accountId:"alternate",brief:""});
+	const payload=mocks.post.mock.calls[1][1];
+	expect(payload.params.path.sessionId).toBe("new");
+	expect(payload.body.text).toContain("Architect recommendation");
+	expect(payload.body.text).not.toContain("Private reply");
+	expect(payload.body.clientMessageId).toBe(mocks.post.mock.calls[0][1].body.clientRequestId);
+	await waitFor(()=>expect(screen.getByLabelText("Message")).toHaveValue(""));
+	view.unmount();client.clear();
+});

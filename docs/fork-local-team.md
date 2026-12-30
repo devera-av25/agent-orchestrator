@@ -518,3 +518,67 @@ Acceptance (no model turns required for this new UI check):
    arguments if those markers have not been generated). Do not resend old
    markers. The daemon acceptance script checks receipts, not desktop local
    storage; the UI checks above separately validate preference persistence.
+
+### Milestone 6.2 — bounded provider continuity
+
+A native conversation always retains its runtime, account, history and worktree.
+Automatic group routing can now choose another verified subscription for a
+request explicitly marked read-only (use the English phrase `Do not modify files`).
+The router checks the provider's advertised model and effort choices, existing
+locks, disabled models, and reported subscription headroom. When the current
+account remains compatible, a headroom advantage of at least 20 percentage
+points is required to move automatically; unknown limits alone do not trigger
+a move. These are routing heuristics, not benchmark or cost guarantees.
+
+Choose a specific existing native session to pin execution. To explicitly
+change providers, select the same workforce identity's **New native conversation**
+option, open **Advanced**, and choose a verified provider/account (or a matching
+execution lock). For a cross-provider handoff, the source must be idle or stopped
+without pending turns. The destination can reuse an idle compatible native session
+with the exact account binding, or initialize a new isolated session.
+The same agent identity is preserved. Only up to four recent completed exchanges
+from the same project, identity and group/DM channel are attached as historical
+excerpts (maximum 6 KB of context). The original message remains intact and the
+group feed labels the handoff; the destination native transcript retains the
+exact payload. Previously transferred envelopes, tool output, native-only messages,
+other channels and failed/incomplete turns are not transferred.
+
+This path does not merge worktrees, migrate native session memory, or grant
+write permissions. A read-only chat request is a prompt instruction, not a
+new per-turn sandbox guarantee for non-Codex runtimes. Continue to use the
+existing sandbox-enforced Codex read-only workflow for tasks that require
+enforced read-only execution. Provider switching is intentionally not performed
+on automatic write/implementation requests or while a native session is busy.
+Provider-specific current session locks remain respected. A failed send
+retains the chosen account, native destination, receipt and attached context
+within the active renderer; do not blindly resubmit after a full app restart.
+
+DeepSeek and other installed harnesses remain visible as inventory only unless
+they have a verified supported subscription binding. No API-key, metered, or
+unsupported fallback is authorized. A real cross-provider acceptance requires
+two eligible signed-in subscriptions; otherwise the new acceptance gate remains
+unverified, not a failure of existing single-provider communication.
+
+Local acceptance (use an existing project with a completed unified workflow):
+
+1. Open Group chat, choose an existing verified native Codex conversation for
+   one role. Send exactly once:
+   `CONTINUITY-SOURCE-001: Remember the test value AO-CONTINUITY-BLUE-62 and reply with it. Do not modify files.`
+2. Wait for the completed response. Choose that same role's **New native conversation**,
+   open **Advanced**, choose a different verified subscription provider, and send:
+   `CONTINUITY-HANDOFF-001: What test value did I ask you to remember? Reply with it. Do not modify files.`
+   If a conflicting execution lock exists, set only that role's provider/model
+   overrides to Dynamic temporarily, or choose matching locks. Restore preferences
+   after testing.
+3. Verify the response contains `AO-CONTINUITY-BLUE-62`, the provider changed,
+   and the new message shows Context handoff. Verify the original native chat
+   remains intact. Do not repeat the tagged prompts after a successful run.
+4. Run the consolidated read-only verifier:
+
+   ```sh
+   python3 scripts/fork-local-acceptance.py slap-rush --unified --usage --workforce --provider-inventory --continuity
+   ```
+
+   Quit and restart the same local profile and run the command again without
+   sending additional messages. This checks the recorded native receipts and
+   source context, not provider billing or hard sandbox enforcement.

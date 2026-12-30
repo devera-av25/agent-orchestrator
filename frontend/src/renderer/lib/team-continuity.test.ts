@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import type { components } from "../../api/schema";
+import { chooseHandoffAccount, continuityText, originalTeamText, CONTINUITY_MARKER } from "./team-continuity";
+import type { NativeTeamModel } from "./team-routing";
+import type { TeamProvider } from "./workforce-routing";
+
+type Session=components["schemas"]["ControllersSessionView"];
+type Snapshot=components["schemas"]["ConversationSnapshotResponse"];
+type Account=components["schemas"]["AgentAccountResponse"];
+const source={id:"s",projectId:"p",teamMemberId:"m",mode:"chat",harness:"codex"} as Session;
+const history={sessionId:"s",controller:"ready",turns:[{id:"1",state:"completed"},{id:"2",state:"completed"},{id:"3",state:"failed"},{id:"4",state:"completed",rolledBack:true}],
+	messages:[{role:"user",turnId:"1",clientMessageId:"ao-team-group-1",text:"public request"+CONTINUITY_MARKER+"old envelope"},
+		{role:"assistant",turnId:"1",text:"public result"},{role:"user",turnId:"2",clientMessageId:"ao-team-dm-2",text:"private request"},
+		{role:"assistant",turnId:"2",text:"private result"},{role:"user",turnId:"3",clientMessageId:"ao-team-group-3",text:"failed request"},
+		{role:"assistant",turnId:"3",text:"failed result"},{role:"user",turnId:"4",clientMessageId:"ao-team-group-4",text:"rolled back"},
+		{role:"assistant",turnId:"4",text:"rolled back result"},{role:"assistant",turnId:"1",text:"streaming secret",streaming:true}]} as unknown as Snapshot;
+const account=(id:string,provider:string,used:number,extra:object={})=>({id,provider,kind:"subscription",loggedIn:true,signedIn:true,limits:{windows:[{usedPercent:used}]},...extra} as Account);
+const codex=account("c","codex",80),claude=account("a","claude",5),agy=account("g","agy",0);
+const catalogs=new Map<TeamProvider,NativeTeamModel[]>([["codex",[{id:"full",displayName:"Full",default:true,efforts:["low","high"]}]],["claude",[{id:"haiku",displayName:"Haiku",default:true,efforts:["low"]}]]]);
+describe("provider continuity",()=>{
+	it("copies only completed same-channel exchanges, strips prior envelopes and preserves the actual prompt",()=>{
+		const wire=continuityText("Read-only follow-up",source,history,"p","m",true);
+		expect(originalTeamText(wire)).toBe("Read-only follow-up");
+		expect(wire).toContain("public result");
+		for(const banned of ["private","failed","rolled back","old envelope","streaming secret"]) expect(wire).not.toContain(banned);
+		const dm=continuityText("Read-only follow-up",source,history,"p","m",false);
+		expect(dm).toContain("private result");expect(dm).not.toContain("public result");
+	});
+	it("rejects foreign, cloud, queued and running sources",()=>{
+		for(const s of [{...source,projectId:"other"},{...source,teamMemberId:"other"},{...source,cloudOrigin:{}} as Session]) expect(()=>continuityText("Read-only",s,history,"p","m",true)).toThrow();
+		for(const state of ["queued","running"] as const) expect(()=>continuityText("Read-only",source,{...history,turns:[{...history.turns[0],state}]},"p","m",true)).toThrow();
+	});
+	it("bounds UTF-8 bytes without truncating the new request",()=>{
+		const request="🧪".repeat(3800);
+		const wire=continuityText(request,source,history,"p","m",true);
+		expect(originalTeamText(wire)).toBe(request);
+		expect(new TextEncoder().encode(wire).length).toBeLessThanOrEqual(16384);
+	});
+	it("uses only advertised eligible providers, preserves locks and prefers continuity absent meaningful quota improvement",()=>{
+		expect(chooseHandoffAccount([codex,claude,agy],{},"Hi",catalogs,codex)?.id).toBe("a");
+		expect(chooseHandoffAccount([codex,claude],{effort:"high"},"Review",catalogs,codex)?.id).toBe("c");
+		expect(chooseHandoffAccount([codex,claude],{provider:"codex"},"Hi",catalogs,codex)?.id).toBe("c");
+		const close=account("close","codex",10);
+		expect(chooseHandoffAccount([close,claude],{},"Hi",catalogs,close)?.id).toBe("close");
+		const paid=account("paid","claude",0,{kind:"api_key"});
+		expect(chooseHandoffAccount([paid,agy],{},"Hi",catalogs)).toBeUndefined();
+	});
+});

@@ -6,7 +6,7 @@ import { collaborationRecommended, recommendRecipient, nativeSubscription, subsc
 import { safeTeamSettings, routeSettingsMatch } from "../lib/team-routing";
 import { useSettings } from "../hooks/useSettings";
 import { TeamExecutionPolicy } from "./TeamExecutionPolicy";
-import { applyExecutionRoute, chooseExecutionAccount, effectiveExecutionPolicy, policyProvider, resolveExecutionRoute, type ExecutionPolicy } from "../lib/execution-routing";
+import { applyExecutionRoute, chooseExecutionAccount, effectiveExecutionPolicy, policyProvider, resolveExecutionRoute, type ExecutionPolicy, type ExecutionPolicyOverride } from "../lib/execution-routing";
 import { ProjectTeamRouting } from "./ProjectTeamRouting";
 import { ProjectTeamUsage } from "./ProjectTeamUsage";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -38,7 +38,7 @@ type Composer = {
 	forwarding?: boolean;
  planDraft?: string;
 	receipt?: { target: string; text: string; group: boolean; id: string; secure?: boolean; autoRoute?: boolean; policy?: ExecutionPolicy };
- executionOverride?: {member: string; policy: ExecutionPolicy};
+ executionOverride?: {member: string; policy: ExecutionPolicyOverride};
 };
 const initialComposer: Composer = { group: true, target: "", draft: "", pending: false, notice: "" };
 export const useTeamChatComposers = create<{ projects: Map<string, Composer> }>(() => ({ projects: new Map() }));
@@ -146,7 +146,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	let policy: ExecutionPolicy = {};
 	let policyError = "";
 	try {
-		if(identity) policy = composer.executionOverride?.member===identity ? composer.executionOverride.policy : effectiveExecutionPolicy(project.id,identity);
+		if(identity) policy = effectiveExecutionPolicy(project.id,identity,composer.executionOverride?.member===identity ? composer.executionOverride.policy : undefined);
 		if(selected && policyProvider(policy) && policyProvider(policy)!==teamProviderForHarness(selected.harness)) policyError=t("team.routeUnavailable");
 	} catch { policyError=t("team.executionSaveFailed"); }
 	const routePreview = useQuery({

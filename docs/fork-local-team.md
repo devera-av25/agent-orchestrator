@@ -482,3 +482,39 @@ with an eligible subscription, choose its advertised model and effort, and
 confirm that the new chat is attributed to that identity and provider without
 moving its prior conversation. For a provider with no effort option, leave
 reasoning Dynamic. Do not use metered/API-key credentials in this test.
+
+### Milestone 6.1.1 — global defaults and independent inheritance
+
+Open **Settings → AI workforce**. Global execution defaults are visible above
+the agent list, even without selecting an agent. Set Provider, Model and
+Reasoning to Dynamic to let the router choose eligible settings. Choices save
+as soon as changed. Each individual setting on an agent, project or message
+can independently be Inherit, Dynamic (explicitly override any inherited lock),
+or Locked. The highest specified value wins: workforce defaults → global
+identity → project identity → message. Reset / inherit clears that scope;
+Reset to Dynamic clears workforce defaults. Existing V1 settings retain their
+previous whole-scope semantics, including explicitly Dynamic missing fields.
+Reset an existing scope to opt into inheritance. Changing defaults never edits
+native session settings or launches conversations until a task is dispatched.
+Existing provider bindings, read-only sandbox and subscription eligibility
+remain enforced; incompatible locks fail closed.
+
+Acceptance (no model turns required for this new UI check):
+
+1. Open AI workforce with no identity selected. Verify the three global
+   settings are visible and initially Dynamic on a new profile.
+2. Lock a supported reasoning effort globally; select an agent with no existing
+   overrides (or reset its scope). Its reasoning should show Inherit with the
+   locked value. Set that agent's reasoning to Dynamic; provider/model still
+   inherit independently. Reset this agent and verify reasoning inherits again.
+3. Open Advanced → Execution policy in both projects. Verify inheritance for
+   unmodified scopes; a project or message override affects only its chosen
+   axis. Clear the message override. Existing locked settings remain unchanged.
+4. Restart the local desktop using its existing profile. Verify the global
+   setting and individual overrides persist and no new sessions were created.
+5. Restore the three global defaults to Dynamic if desired. Re-run the
+   consolidated acceptance command from 6.0–6.1 with the existing recorded
+   execution markers (or omit --execution-routing and the three --locked-*
+   arguments if those markers have not been generated). Do not resend old
+   markers. The daemon acceptance script checks receipts, not desktop local
+   storage; the UI checks above separately validate preference persistence.

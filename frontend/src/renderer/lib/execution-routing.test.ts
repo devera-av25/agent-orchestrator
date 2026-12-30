@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { components } from "../../api/schema";
-import { chooseExecutionAccount, clearExecutionPolicy, effectiveExecutionPolicy, policyProvider, resolveExecutionRoute, saveExecutionPolicy } from "./execution-routing";
+import { chooseExecutionAccount, clearExecutionPolicy, effectiveExecutionPolicy, policyProvider, resolveExecutionRoute, saveExecutionPolicy, saveWorkforceExecutionPolicy, readExecutionPolicy, readWorkforceExecutionPolicy } from "./execution-routing";
 import type { NativeTeamModel } from "./team-routing";
 
 const models: NativeTeamModel[]=[
@@ -44,15 +44,49 @@ describe("independent execution preferences",()=>{
 		expect(chooseExecutionAccount(accounts,{},undefined,"paid")).toBeUndefined();
 		expect(()=>chooseExecutionAccount(accounts,{provider:"agy"},"claude")).toThrow();
 	});
-	it("persists global and project settings independently, and reset restores inheritance",()=>{
-		saveExecutionPolicy("","agent",{effort:"high"});
-		saveExecutionPolicy("a","agent",{model:{provider:"agy",id:"plain"}});
-		expect(effectiveExecutionPolicy("b","agent")).toEqual({effort:"high"});
+	it("inherits workforce fields across every project and legacy identity independently",()=>{
+		saveWorkforceExecutionPolicy({provider:"codex",model:{provider:"codex",id:"full"},effort:"high"});
+		saveExecutionPolicy("","agent",{effort:"low"});
+		saveExecutionPolicy("a","agent",{model:null});
+		expect(effectiveExecutionPolicy("a","agent")).toEqual({provider:"codex",effort:"low"});
+		expect(effectiveExecutionPolicy("b","agent")).toEqual({provider:"codex",model:{provider:"codex",id:"full"},effort:"low"});
+		expect(effectiveExecutionPolicy("a","other")).toEqual({provider:"codex",model:{provider:"codex",id:"full"},effort:"high"});
+	});
+	it("supports independent message overrides without changing saved policies",()=>{
+		saveWorkforceExecutionPolicy({provider:"codex",effort:"high"});
+		saveExecutionPolicy("","agent",{model:{provider:"codex",id:"full"}});
+		saveExecutionPolicy("a","agent",{effort:"medium"});
+		expect(effectiveExecutionPolicy("a","agent",{effort:null})).toEqual({provider:"codex",model:{provider:"codex",id:"full"}});
+		expect(effectiveExecutionPolicy("a","agent").effort).toBe("medium");
+		clearExecutionPolicy("a","agent");
+		expect(effectiveExecutionPolicy("a","agent").effort).toBe("high");
+	});
+	it("retains v1 whole-scope semantics and never resurrects a reset legacy policy",()=>{
+		const old = (project:string) => "ao.team.execution.v1:"+JSON.stringify([project,"agent"]);
+		localStorage.setItem(old(""),JSON.stringify({effort:"high"}));
+		localStorage.setItem(old("a"),JSON.stringify({model:{provider:"agy",id:"plain"}}));
+		saveWorkforceExecutionPolicy({provider:"codex",effort:"low"});
+		expect(readExecutionPolicy("a","agent")).toEqual({provider:null,model:{provider:"agy",id:"plain"},effort:null});
 		expect(effectiveExecutionPolicy("a","agent")).toEqual({model:{provider:"agy",id:"plain"}});
-		expect(effectiveExecutionPolicy("a","other")).toEqual({});
-		saveExecutionPolicy("a","agent",{});
-		expect(effectiveExecutionPolicy("a","agent")).toEqual({});
+		expect(effectiveExecutionPolicy("b","agent")).toEqual({effort:"high"});
 		clearExecutionPolicy("a","agent");
 		expect(effectiveExecutionPolicy("a","agent")).toEqual({effort:"high"});
+		clearExecutionPolicy("","agent");
+		expect(effectiveExecutionPolicy("a","agent")).toEqual({provider:"codex",effort:"low"});
+	});
+	it("persists explicit Dynamic selections and fails closed for corrupt locks",()=>{
+		saveWorkforceExecutionPolicy({provider:"codex",effort:"high"});
+		saveExecutionPolicy("a","agent",{provider:null,effort:null});
+		expect(readExecutionPolicy("a","agent")).toEqual({provider:null,effort:null});
+		expect(effectiveExecutionPolicy("a","agent")).toEqual({});
+		expect(readWorkforceExecutionPolicy()).toEqual({provider:"codex",effort:"high"});
+		localStorage.setItem("ao.team.execution.v2:workforce",JSON.stringify({provider:"unknown"}));
+		expect(()=>effectiveExecutionPolicy("a","agent")).toThrow("Invalid saved");
+	});
+	it("rejects conflicting locks from different layers rather than silently changing provider",()=>{
+		saveWorkforceExecutionPolicy({provider:"codex"});
+		saveExecutionPolicy("","agent",{model:{provider:"agy",id:"plain"}});
+		expect(()=>policyProvider(effectiveExecutionPolicy("a","agent"))).toThrow("conflict");
+		expect(policyProvider(effectiveExecutionPolicy("a","agent",{provider:null}))).toBe("agy");
 	});
 });

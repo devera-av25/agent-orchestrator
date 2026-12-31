@@ -11,7 +11,7 @@ describe("team knowledge probe", () => {
 
  it.each([false,true])("previews and launches the recommended team only after approval (inline=%s)", async (inline) => {
   const members = ["Architect","Developer","QA Engineer","Database Engineer","Security Engineer","Frontend Developer"].map((role,i)=>({id:"m"+i,name:"AI "+role,role}));
-  const project = {id:"p2",config:{teamMembers:[]}} as components["schemas"]["Project"];
+  const project: components["schemas"]["Project"] = {id:"p2",name:"p2",kind:"single_repo",path:"/tmp/p2",repo:"example/p2",defaultBranch:"main",folderMissing:false,config:{teamMembers:[]}};
   const sessions: Record<string,unknown>[]=[];
   const nativeSettings={approvalMode:"accept-edits",model:"native",reasoningEffort:"high"};
   mocks.get.mockReset(); mocks.post.mockReset(); mocks.put.mockReset();
@@ -66,7 +66,7 @@ describe("team knowledge probe", () => {
 
  it("refreshes only the chosen existing Architect and displays actual native counts", async () => {
   const member = {id:"a1",name:"Architect",role:"Plan"};
-  const project = {id:"p1",config:{teamMembers:[member]}} as components["schemas"]["Project"];
+  const project: components["schemas"]["Project"] = {id:"p1",name:"p1",kind:"single_repo",path:"/tmp/p1",repo:"example/p1",defaultBranch:"main",folderMissing:false,config:{teamMembers:[member]}};
   const session = {id:"p1-1",projectId:"p1",mode:"chat",harness:"codex",teamMemberId:"a1",displayName:"Existing chat",displayStatus:"Idle"} as unknown as components["schemas"]["ControllersSessionView"];
   mocks.get.mockReset();mocks.post.mockReset();
   mocks.get.mockResolvedValue({data:{state:"idle",turnIds:[],members:[],accounts:[]}});
@@ -89,7 +89,7 @@ describe("team knowledge probe", () => {
 });
 
 it.each(["completed","running"])("keeps the %s inline workflow details behind a compact trigger", async state => {
- const project = {id:"p3",config:{teamMembers:[]}} as components["schemas"]["Project"];
+ const project: components["schemas"]["Project"] = {id:"p3",name:"p3",kind:"single_repo",path:"/tmp/p3",repo:"example/p3",defaultBranch:"main",folderMissing:false,config:{teamMembers:[]}};
  mocks.get.mockReset(); mocks.post.mockReset();
  mocks.get.mockImplementation(async route=>{
   if(route.endsWith("/team-workflow"))return {data:{id:"r",state,stage:4,participants:["a","b","c","d"],turnIds:["1","2","3","4"],detail:"Run summary"}};

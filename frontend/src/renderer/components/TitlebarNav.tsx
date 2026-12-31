@@ -1,4 +1,4 @@
-import { useCanGoBack, useRouter } from "@tanstack/react-router";
+import { useCanGoBack, useRouter, type RouterHistory } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -31,7 +31,7 @@ const forwardTips = new WeakMap<object, number>();
 
 // Install at router creation, not titlebar mount: pending routes can temporarily
 // unmount the shell and must not lose the forward history tip.
-export function trackForwardHistory(history: ReturnType<typeof useRouter>["history"]) {
+export function trackForwardHistory(history: RouterHistory) {
   if (forwardTips.has(history)) return;
   forwardTips.set(history, history.location.state.__TSR_index);
   history.subscribe(({ location, action }) => {

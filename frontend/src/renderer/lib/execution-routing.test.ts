@@ -101,9 +101,11 @@ describe("AGY native route confirmation",()=>{
 		{id:"model",category:"model",type:"select",currentValue:base,choices:[{value:base,name:"Gemini Flash"}]},
 		{id:"thinking_level",category:"thought_level",type:"select",currentValue:"medium",choices:[{value:"medium",name:"Medium"}]},
 	];
-	const snapshot = (model?:string, effort?:string, controller="ready") => ({
-		sessionId:"agy-session",controller,turns:[],settings:{approvalMode:"accept-edits",model,reasoningEffort:effort},
-	}) as Snapshot;
+	const snapshot = (model?:string, effort?:string, controller:Snapshot["controller"]="ready"):Snapshot => ({
+		sessionId:"agy-session",conversationId:"agy-conversation",controller,mode:"chat",turns:[],messages:[],activities:[],
+		branchedFromEarlierMessage:false,continueTurnId:"",hasMoreBefore:false,latestSequence:0,nativeForkAvailableAfterSequence:0,
+		settings:{approvalMode:"accept-edits",model,reasoningEffort:effort},
+	});
 	const confirm = (initial:Snapshot, after:Snapshot) => {
 		let current=initial;
 		native.get.mockReset().mockImplementation(async(route:string)=>({data:route.endsWith("/config-options")?{options:catalog}:current}));

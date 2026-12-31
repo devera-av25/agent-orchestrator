@@ -190,3 +190,52 @@ func TestDetectAsksASingleStyleHarnessOnce(t *testing.T) {
 		t.Fatalf("refused key: err = %v, want ErrKeyRejected", err)
 	}
 }
+
+type deepSeekProbeTransport func(*http.Request) (*http.Response, error)
+
+func (f deepSeekProbeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestDeepSeekEndpointDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   error
+	}{
+		{"valid", 200, `{"data":[{"id":"deepseek-flash"},{"id":"deepseek-v4-pro"}]}`, nil},
+		{"rejected", 401, `{}`, ErrKeyRejected},
+		{"forbidden", 403, `{}`, ErrListingForbidden},
+		{"empty", 200, `{"data":[]}`, ErrNoModelListing},
+		{"redirect", 302, `{}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			client := &http.Client{Transport: deepSeekProbeTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if r.Method != "GET" || r.URL.String() != "https://api.deepseek.com/models" || r.Header.Get("Authorization") != "Bearer fixture-key" || r.Header.Get("x-api-key") != "" {
+					t.Fatal("unexpected DeepSeek probe target or authentication")
+				}
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header), Request: r}, nil
+			})}
+			detect, err := Detect(t.Context(), client, "claude-code", deepSeekAnthropicURL+"/", "fixture-key")
+			models, listErr := ListModels(t.Context(), client, "claude-code", deepSeekAnthropicURL, AuthBearer, "fixture-key")
+			if tc.status == 302 {
+				if err == nil || listErr == nil {
+					t.Fatal("redirect accepted")
+				}
+			} else if !errors.Is(err, tc.want) || !errors.Is(listErr, tc.want) {
+				t.Fatalf("Detect: %v; ListModels: %v; want %v", err, listErr, tc.want)
+			} else if tc.want == nil && (detect.Style != AuthBearer || !slices.Equal(detect.Models, []string{"deepseek-flash", "deepseek-v4-pro"}) || !slices.Equal(models, detect.Models)) {
+				t.Fatalf("wrong models: %+v / %v", detect, models)
+			}
+			if calls != 2 {
+				t.Fatalf("calls: %d", calls)
+			}
+		})
+	}
+	if deepSeekModelListing("claude-code", "https://api.deepseek.com.example/anthropic") || deepSeekModelListing("codex", deepSeekAnthropicURL) {
+		t.Fatal("applied DeepSeek preset to another host or protocol")
+	}
+}

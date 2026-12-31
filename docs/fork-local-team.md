@@ -773,3 +773,43 @@ counts. It does not copy conversation or memory text. A restart-only PASS
 establishes persistence across this new restart, not retroactive equality
 with an earlier unrecorded snapshot. If the original fixture was deleted
 or prior evidence is incomplete, the mode stops instead of recreating it.
+
+### Milestone 6.3 — DeepSeek setup (first increment)
+
+DeepSeek is a native installed harness, not a managed subscription account.
+In Settings → Agents → DeepSeek Harness → Account, enter a DeepSeek API
+key using the masked DeepSeek API key method. The UI checks the official
+model listing before saving the key to the harness's existing native
+credential store. An invalid, unreachable, unverified, or empty listing
+does not save a new key through this form. No inference is used by this
+check. Native conversations still use the runtime's advertised models and
+reasoning options.
+
+Alternatively, Settings → Agents → Claude Code → Account → Custom base
+URL offers a DeepSeek preset. It sets the official Anthropic Messages
+compatible base URL and discovers models from the official DeepSeek
+model listing. This overrides the Claude Code runtime endpoint for new
+or restarted sessions on that host; it does not add a Claude subscription
+or a separate managed account. Remove the custom endpoint to restore
+native sign-in. Codex custom endpoints require the OpenAI Responses
+protocol, not merely Chat Completions compatibility.
+
+Team communication rejects configured custom runtime endpoints, including
+Codex, to avoid accidentally treating metered API requests as subscription
+requests. This is not an account-wide API spending cap; native chats and
+environment overrides are outside this specific guard. DeepSeek is not
+yet eligible for automatic team routing or group collaboration. A separate
+named multi-provider registry, OpenAI Chat Completions adapter, metered
+team consent and budget controls remain follow-up scope.
+
+Local acceptance: verify that the native masked key form rejects an invalid
+key without saving it, accepts a valid key with a nonempty model list, and
+that restarting the app retains the native configuration. If explicitly
+approved, start one disposable native DeepSeek chat, inspect its advertised
+models and reasoning options, and send one short read-only message. Do not
+send credentials or include them in diagnostics. The custom endpoint
+alternative is optional and should be tested only if a runtime override
+is intended. Check that the preset clears a typed key from another
+endpoint and that the subscription-only group send is rejected while a
+custom endpoint is configured. No full renderer suite or paid inference
+is required for the mocked regression tests.

@@ -149,6 +149,17 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 		</Pressable>
 		{open ? <div ref={rowRef} className="grid scroll-mb-4 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9" onKeyDown={onFieldKeyDown}>
 			{unusable ? <KeyWarning className="col-start-2">{t("settings.harness.endpoint.unusableSummary")}</KeyWarning> : null}
+			{!onSave && agentId === "claude-code" ? <>
+				<div className="col-span-2 flex flex-wrap items-center gap-2">
+					<Button size="sm" type="button" variant="secondary" disabled={locked} onClick={() => {
+						if (baseUrl.trim() !== "https://api.deepseek.com/anthropic") setApiKey("");
+						setBaseUrl("https://api.deepseek.com/anthropic");
+						setError("");
+					}}>{t("settings.harness.endpoint.deepSeekPreset")}</Button>
+					<span className="text-xs text-settings-muted">{t("settings.harness.endpoint.anthropicProtocol")}</span>
+				</div>
+				{baseUrl.trim().replace(/\/+$/, "") === "https://api.deepseek.com/anthropic" ? <KeyWarning className="col-span-2">{t("settings.harness.endpoint.deepSeekBilling")}</KeyWarning> : null}
+			</> : !onSave && agentId === "codex" ? <p className="col-span-2 text-xs text-settings-muted">{t("settings.harness.endpoint.responsesProtocol")}</p> : null}
 			<label htmlFor={id + "-url"} className={fieldLabelClass}>{t("settings.harness.endpoint.baseUrl")}</label>
 			<Input id={id + "-url"} className={`${KEY_FIELD_CLASS} placeholder:font-sans`} type="url" inputMode="url" value={baseUrl} disabled={locked} autoComplete="off" spellCheck={false} maxLength={2048} placeholder={t("settings.harness.endpoint.baseUrlPlaceholder")} onChange={(event) => { setBaseUrl(event.target.value); setError(""); }} />
 			<label htmlFor={id + "-key"} className={fieldLabelClass}>{t("settings.harness.endpoint.apiKey")}</label>

@@ -268,10 +268,20 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		setLoginCode("");
 		try {
 			// A new provider key is checked first so a mistyped key is never saved.
-			if (credential && targetKey?.checkable) {
+			const nativeDeepSeek = agentId === "deepseek-harness" && target.id === "deepseek_api_key";
+			const checkName = nativeDeepSeek ? "DEEPSEEK_API_KEY" : targetKey?.checkable ? targetKey.name : undefined;
+			if (credential && checkName) {
 				let rejected = false;
 				try {
-					rejected = (await checkProviderKey(targetKey.name, credential, hostId)).status === "invalid";
+					const result = await checkProviderKey(checkName, credential, hostId);
+					rejected = result.status === "invalid";
+					if (nativeDeepSeek && !rejected && (result.status !== "valid" || !result.models?.length)) {
+						if (mounted.current) {
+							setSecret(credential);
+							setError(t(result.status === "unreachable" ? "settings.apiKeys.unreachable" : "settings.apiKeys.checkFailed"));
+						}
+						return;
+					}
 				} catch (err) {
 					// The check itself failed: keep the typed key so the user can retry.
 					if (mounted.current) {

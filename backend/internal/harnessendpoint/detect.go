@@ -21,6 +21,23 @@ const maxModelsBody = 1 << 20
 // maxListedModels caps how many models one endpoint can contribute.
 const maxListedModels = 500
 
+const deepSeekAnthropicURL = "https://api.deepseek.com/anthropic"
+
+func deepSeekModelListing(agentID, baseURL string) bool {
+	return agentID == "claude-code" && strings.TrimRight(baseURL, "/") == deepSeekAnthropicURL
+}
+
+func listDeepSeekModels(ctx context.Context, client *http.Client, key string) ([]string, error) {
+	models, err := listModels(ctx, client, Spec{ModelsPath: "/models"}, "https://api.deepseek.com", AuthBearer, key)
+	if err != nil {
+		return nil, err
+	}
+	if len(models) == 0 {
+		return nil, ErrNoModelListing
+	}
+	return models, nil
+}
+
 // ErrKeyRejected reports an endpoint that refused the key in every auth style
 // its harness can send: it answered 401, so the key does not authenticate.
 var ErrKeyRejected = errors.New("the endpoint rejected this key")
@@ -67,6 +84,13 @@ func Detect(ctx context.Context, client *http.Client, agentID, baseURL, key stri
 	if !ok {
 		return Detection{}, ErrUnsupported
 	}
+	if deepSeekModelListing(agentID, baseURL) {
+		models, err := listDeepSeekModels(ctx, client, key)
+		if err != nil {
+			return Detection{}, err
+		}
+		return Detection{Style: AuthBearer, Models: models}, nil
+	}
 	fallback := Detection{Style: spec.DefaultAuthStyle}
 	if spec.ModelsPath == "" || !secureEndpoint(baseURL) {
 		return fallback, nil
@@ -110,6 +134,9 @@ func ListModels(ctx context.Context, client *http.Client, agentID, baseURL strin
 	}
 	if !secureEndpoint(baseURL) {
 		return nil, &ValidationError{Message: "Use https:// for a remote endpoint."}
+	}
+	if deepSeekModelListing(agentID, baseURL) {
+		return listDeepSeekModels(ctx, client, key)
 	}
 	if _, ok := spec.KeyEnv[style]; !ok {
 		style = spec.DefaultAuthStyle

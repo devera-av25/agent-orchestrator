@@ -78,6 +78,20 @@ describe("CustomEndpointMethod", () => {
 		}, "host-a");
 	});
 
+	it("selects the official DeepSeek preset without retaining another endpoint's typed key", async () => {
+		endpointMocks.setAgentEndpoint.mockResolvedValue({ ...configured });
+		renderMethod(unconfigured);
+		fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "https://gateway.example.com" } });
+		fireEvent.change(screen.getByLabelText("API key"), { target: { value: "old-fixture-key" } });
+		fireEvent.click(screen.getByRole("button", { name: "Use DeepSeek" }));
+		expect(screen.getByLabelText("Base URL")).toHaveValue("https://api.deepseek.com/anthropic");
+		expect(screen.getByLabelText("API key")).toHaveValue("");
+		expect(screen.getByText(/uses DeepSeek API billing/)).toBeVisible();
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+		fireEvent.change(screen.getByLabelText("API key"), { target: { value: "deepseek-fixture" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(endpointMocks.setAgentEndpoint).toHaveBeenCalledWith("claude-code", { baseUrl: "https://api.deepseek.com/anthropic", apiKey: "deepseek-fixture" }, "host-a"));
+	});
 	it("keeps the saved key when the key field stays empty, and saves on Enter", async () => {
 		endpointMocks.setAgentEndpoint.mockResolvedValue({ ...configured });
 		const { onChanged } = renderMethod(configured);

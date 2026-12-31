@@ -337,6 +337,31 @@ describe("HarnessLoginPanel", () => {
 		await user.click(screen.getByRole("button", { name: "Save and verify" }));
 		expect(startAgentUILogin).toHaveBeenCalledWith(agentId, "anthropic_key", "test-secret", undefined);
 	});
+	it.each([
+		{ status: "invalid", models: [] },
+		{ status: "unverified", models: [] },
+		{ status: "unreachable", models: [] },
+		{ status: "valid", models: [] },
+	])("does not save an unverified DeepSeek native key ($status)", async (result) => {
+		const user = userEvent.setup();
+		vi.mocked(checkProviderKey).mockResolvedValue(result as Awaited<ReturnType<typeof checkProviderKey>>);
+		render(<HarnessLoginPanel agentId="deepseek-harness" methods={[{ id: "deepseek_api_key", label: "DeepSeek API key", secret: true }]} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		await user.type(screen.getByLabelText("API key"), "fixture-key");
+		await user.click(screen.getByRole("button", { name: "Save and verify" }));
+		expect(await screen.findByRole("alert")).toBeVisible();
+		expect(screen.getByLabelText("API key")).toHaveValue("fixture-key");
+		expect(checkProviderKey).toHaveBeenCalledWith("DEEPSEEK_API_KEY", "fixture-key", undefined);
+		expect(startAgentUILogin).not.toHaveBeenCalled();
+	});
+	it("saves a verified DeepSeek native key", async () => {
+		const user = userEvent.setup();
+		vi.mocked(checkProviderKey).mockResolvedValue({ status: "valid", models: ["deepseek-flash"] } as Awaited<ReturnType<typeof checkProviderKey>>);
+		vi.mocked(startAgentUILogin).mockResolvedValue({ ...snapshot, agentId: "deepseek-harness", method: "deepseek_api_key", status: "succeeded" });
+		render(<HarnessLoginPanel agentId="deepseek-harness" methods={[{ id: "deepseek_api_key", label: "DeepSeek API key", secret: true }]} onVerify={vi.fn().mockResolvedValue(true)} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		await user.type(screen.getByLabelText("API key"), "fixture-key");
+		await user.click(screen.getByRole("button", { name: "Save and verify" }));
+		await waitFor(() => expect(startAgentUILogin).toHaveBeenCalledWith("deepseek-harness", "deepseek_api_key", "fixture-key", undefined));
+	});
 	it("labels Codewhale's masked provider method with its own credential store", () => {
 		render(<HarnessLoginPanel agentId="codewhale" methods={[{ id: "codewhale_deepseek_key", label: "DeepSeek API key", secret: true }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		expect(screen.getByRole("button", { name: "DeepSeek API key" })).toHaveAccessibleDescription("Saved in CodeWhale's own credential store.");

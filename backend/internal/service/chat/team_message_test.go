@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
@@ -53,6 +54,19 @@ func TestTeamMessageNativeReceipt(t *testing.T) {
 		t.Fatal("rejected message sent")
 	}
 	if err := h.ctrl.SetSettings(ctx, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAcceptEdits}); err != nil {
+		t.Fatal(err)
+	}
+	endpoints := harnessendpoint.ForDataDir(h.rendersDir)
+	if _, err := endpoints.Save("codex", harnessendpoint.Input{BaseURL: "https://gateway.example.com/v1", APIKey: "fixture-key", AuthStyle: harnessendpoint.AuthBearer, Model: "fixture-model"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, msg); !errors.Is(err, chatsvc.ErrTeamMessageUnavailable) {
+		t.Fatalf("custom API endpoint: %v", err)
+	}
+	if len(h.conv.sentTexts()) != 0 {
+		t.Fatal("custom endpoint team send reached provider")
+	}
+	if err := endpoints.Delete("codex"); err != nil {
 		t.Fatal(err)
 	}
 	turn, err := h.svc.Send(ctx, testSession, msg)

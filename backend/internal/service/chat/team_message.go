@@ -6,6 +6,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 )
@@ -18,6 +19,9 @@ func (s *Service) checkTeamMessage(ctx context.Context, record domain.SessionRec
 		record.Mode != domain.SessionModeChat || record.Kind != domain.KindWorker || !domain.TeamChatHarness(record.Harness) || record.IsTerminated ||
 		record.ProvisionState.WithDefault() != domain.SessionProvisionReady ||
 		record.HibernatedAt != nil || record.CloudOrigin != nil {
+		return ErrTeamMessageUnavailable
+	}
+	if configured, err := harnessendpoint.ForDataDir(s.dataDir).Configured(string(record.Harness)); configured || err != nil {
 		return ErrTeamMessageUnavailable
 	}
 	if teamidentity.IsReadOnlyWorkflowMessage(msg.ClientMessageID) && record.Harness != domain.HarnessCodex {

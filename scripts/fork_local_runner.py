@@ -1,4 +1,5 @@
 """Run isolated fork acceptance. Only --allow-live authorizes subscription turns."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -337,9 +338,9 @@ def stable_snapshot(request, project, ids):
         if history["sessionId"] != sid:
             raise RuntimeError("Wrong conversation returned")
         histories[key] = {
-            "messages": [(m["id"], m.get("clientMessageId"), m.get("turnId"), m.get("text"))
+            "messages": [(m["id"], m.get("clientMessageId"), m.get("turnId"), m.get("text"), m.get("role"))
                          for m in history["messages"] if m.get("role") in ("user", "assistant") and not m.get("streaming")],
-            "turns": [(t["id"], t["state"], t.get("model"), t.get("reasoningEffort")) for t in history["turns"]],
+            "turns": [(t["id"], t["state"], t.get("model"), t.get("reasoningEffort"), bool(t.get("rolledBack"))) for t in history["turns"]],
             "memory": sorted((n["id"], n.get("text", "")) for n in request(f"/sessions/{sid}/team-knowledge")["nodes"] if n["kind"] == "memory"),
         }
     sessions = request(f"/sessions?project={project}&kind=worker")["sessions"]
@@ -348,6 +349,197 @@ def stable_snapshot(request, project, ids):
     usage = request(f"/usage/report?projectId={project}&days=7&offset=0&tz=UTC")
     return {"histories": histories, "bindings": bindings, "roster": roster,
             "usage": sorted((s["sessionId"], s["tokens"], s["events"]) for s in usage["sessions"])}
+
+
+def settled_snapshot(request, project, ids, timeout=30, interval=1):
+    """Allow asynchronous native history/usage ingestion to settle; never mask a diff."""
+    deadline = time.monotonic() + timeout
+    previous, consecutive = None, 0
+    while True:
+        current = stable_snapshot(request, project, ids)
+        idle = all(t[1] not in ("queued", "running") for h in current["histories"].values() for t in h["turns"])
+        consecutive = consecutive + 1 if idle and current == previous else 0
+        if consecutive >= 2:
+            return current
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Persistence snapshot did not settle; no restart comparison made")
+        previous = current
+        time.sleep(interval)
+
+
+def snapshot_sections(snapshot):
+    return {**{k: snapshot[k] for k in ("bindings", "roster", "usage")},
+            **{f"{key}.{field}": value for key, history in snapshot["histories"].items()
+               for field, value in history.items()}}
+
+
+def restart_diagnostics(before, after):
+    """Counts and fingerprints only; do not export native text or memory files."""
+    left, right = snapshot_sections(before), snapshot_sections(after)
+    def info(value):
+        return {"count": len(value), "sha256": hashlib.sha256(
+            json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()}
+    result = {}
+    columns = {"messages": ("id", "clientMessageId", "turnId", "text", "role"),
+               "turns": ("id", "state", "model", "reasoningEffort", "rolledBack"),
+               "memory": ("id", "text"), "usage": ("sessionId", "tokens", "events"),
+               "bindings": ("sessionId", "teamMemberId", "harness")}
+    for key in sorted(left):
+        old, new = left[key], right[key]
+        row = result[key] = {"equal": old == new, "before": info(old), "after": info(new)}
+        if row["equal"]:
+            continue
+        fields = columns.get(key.rsplit(".", 1)[-1])
+        if fields:
+            old_rows, new_rows = {r[0]: r for r in old}, {r[0]: r for r in new}
+            row["removed_ids"] = sorted(old_rows.keys() - new_rows.keys())
+            row["added_ids"] = sorted(new_rows.keys() - old_rows.keys())
+            row["changed_fields"] = {str(i): [f for f, a, b in zip(fields, old_rows[i], new_rows[i]) if a != b]
+                                     for i in sorted(old_rows.keys() & new_rows.keys()) if old_rows[i] != new_rows[i]}
+            row["order_only"] = (len(old_rows) == len(old) == len(new) == len(new_rows) and old_rows == new_rows)
+    return result
+
+
+def expected_receipts(snapshot, run):
+    """Verify the six original exact native receipts, including DM and forwarding."""
+    expected = {"source": [("CONTINUITY-SOURCE-", "ao-team-group-"),
+                           ("MODEL-SWITCH-", "ao-team-group-"),
+                           ("REASONING-SWITCH-", "ao-team-group-")],
+                "destination": [("CONTINUITY-HANDOFF-", "ao-team-group-")],
+                "reviewer": [("DM-", "ao-team-dm-"), ("FORWARD-", "ao-team-group-")]}
+    result = {}
+    for key, tags in expected.items():
+        history = snapshot["histories"][key]
+        turns = {t[0]: t for t in history["turns"]}
+        for tag_prefix, receipt_prefix in tags:
+            tag = tag_prefix + run
+            matches = [m for m in history["messages"] if m[4] == "user"
+                       and (m[1] or "").startswith(receipt_prefix)
+                       and tag + ":" in (m[3] or "").split("\n\n[AO continuity context v1]\n", 1)[0]]
+            turn = turns.get(matches[0][2]) if len(matches) == 1 else None
+            result[tag] = bool(turn and turn[1] == "completed" and not turn[4]
+                               and any(m[4] == "assistant" and m[2] == turn[0] and m[3]
+                                       for m in history["messages"]))
+    return result
+
+
+def restart_check(daemon, project, ids, run, before=None, request=None):
+    request = request or daemon.request
+    before = before if before is not None else settled_snapshot(request, project, ids)
+    before_receipts = expected_receipts(before, run)
+    if any(t[1] in ("queued", "running") for h in before["histories"].values() for t in h["turns"]):
+        raise RuntimeError("Active fixture turn; refusing restart")
+    previous_pid = daemon.process.pid
+    daemon.stop()
+    daemon.start()
+    after = settled_snapshot(request, project, ids)
+    sections = restart_diagnostics(before, after)
+    after_receipts = expected_receipts(after, run)
+    memory_present = all(before["histories"][k]["memory"] for k in ("source", "reviewer"))
+    real_usage = any(sid in ids.values() and tokens > 0 and events > 0 for sid, tokens, events in before["usage"])
+    new_pid = daemon.process.pid != previous_pid
+    detail = {"new_daemon_pid": new_pid, "memory_present": memory_present, "positive_usage": real_usage,
+              "before_receipts": before_receipts, "after_receipts": after_receipts, "sections": sections,
+              "usage_before": before["usage"], "usage_after": after["usage"]}
+    if REPORT:
+        path = REPORT.path / "restart-diagnostics.json"
+        path.write_text(json.dumps(detail, indent=2) + "\n")
+        REPORT.data["artifacts"].append(path.name)
+        REPORT.save()
+    for key, row in sections.items():
+        print(f"Restart field {key}: {'identical' if row['equal'] else 'CHANGED'} "
+              f"({row['before']['count']} -> {row['after']['count']})")
+    for tag, passed in before_receipts.items():
+        print(f"Restart receipt {tag}: before={passed}, after={after_receipts[tag]}")
+    passed = (new_pid and memory_present and real_usage and all(before_receipts.values())
+              and all(after_receipts.values()) and all(row["equal"] for row in sections.values()))
+    print_check("Actual isolated daemon restart: receipts, bindings, roster, memory and usage persist", passed)
+    return "PASS" if passed else "FAIL"
+
+
+def prior_fixture(name, home=None):
+    """Only a completed acceptance-created profile, never a regular project."""
+    if not re.fullmatch(r"run-[A-Za-z0-9_-]{8,64}", name):
+        raise ValueError("Use the isolated run directory basename (run-...)")
+    home = home or Path.home() / ".ao" / "dev" / "fork-acceptance"
+    profile = home / name
+    def owned(path, directory=False):
+        if path.is_symlink() or path.stat().st_uid != os.getuid() or not (path.is_dir() if directory else path.is_file()):
+            raise RuntimeError("Unexpected isolated fixture path, type or owner")
+    for directory in (home.parents[1], home.parent, home, profile, profile / "data", profile / "fixture"):
+        owned(directory, True)
+    for file in ("ao", "result.json", "fixture-readiness.json"):
+        owned(profile / file)
+    if not os.access(profile / "ao", os.X_OK):
+        raise RuntimeError("Missing executable isolated daemon")
+    result = json.loads((profile / "result.json").read_text())
+    run, project, results = result["run"], result["project"], result["results"]
+    if not re.fullmatch(r"[A-F0-9]{12}", run) or project != "ao-acceptance-" + run.lower():
+        raise RuntimeError("Invalid isolated run identity")
+    # The current live run records 2 inventory, 6 memory, 1 browser,
+    # 8 continuity, 3 usage, 1 positive usage and 1 restart gate.
+    if len(results) != 22 or any(r != "PASS" for r in results[:-1]) or results[-1] not in ("PASS", "FAIL"):
+        raise RuntimeError("Prior live messaging and non-restart gates must have completed successfully")
+    evidence = json.loads((profile / "fixture-readiness.json").read_text())
+    ids = {}
+    for key, provider in (("source", "codex"), ("destination", "agy"), ("reviewer", "codex")):
+        row = evidence[key]
+        sid = row["sessionId"]
+        if (row.get("provider") != provider or row.get("outcome") != "ready"
+                or row.get("bindingVerified") is not True or not re.fullmatch(re.escape(project) + r"-[0-9]+", sid)):
+            raise RuntimeError("Invalid prior fixture binding")
+        ids[key] = sid
+    if len(set(ids.values())) != 3:
+        raise RuntimeError("Duplicate prior fixture sessions")
+    return profile, project, run, ids
+
+
+def recheck_restart(name, verifier):
+    profile, project, run, ids = prior_fixture(name)
+    print(f"Rechecking isolated acceptance profile: {profile} (no model turns)", flush=True)
+    daemon = IsolatedDaemon(profile, profile / "ao")
+    try:
+        daemon.start()
+        # All acceptance API interactions in this mode are GET-only.
+        def read(route, method="GET", body=None):
+            if method != "GET" or body is not None:
+                raise RuntimeError("Restart-only recheck forbids API mutations")
+            return daemon.request(route)
+        root = read(f"/projects/{project}")["project"]
+        if root["id"] != project or Path(root["path"]).resolve() != (profile / "fixture").resolve():
+            raise RuntimeError("Project is not the isolated acceptance fixture")
+        sessions = read(f"/sessions?project={project}&kind=worker")["sessions"]
+        if {s["id"] for s in sessions} != set(ids.values()) or any(s["projectId"] != project for s in sessions):
+            raise RuntimeError("Unexpected fixture session set")
+        bindings = {s["id"]: (s.get("teamMemberId"), s.get("harness")) for s in sessions}
+        source, destination, reviewer = (bindings[ids[k]] for k in ("source", "destination", "reviewer"))
+        if not (source[0] and reviewer[0] and source[0] == destination[0]
+                and source[0] != reviewer[0] and (source[1], destination[1], reviewer[1]) == ("codex", "agy", "codex")):
+            raise RuntimeError("Unexpected fixture identity or provider binding")
+        # Verify existing markers and the original six native receipts before
+        # restarting, and repeat the scope and usage checks afterward.
+        def prerequisites():
+            graphs = {k: read(f"/sessions/{ids[k]}/team-knowledge") for k in ("source", "reviewer")}
+            return (list(verifier["continuity_checks"](project, read, run, True))
+                    + list(verifier["memory_checks"]({"architect": graphs["source"], "reviewer": graphs["reviewer"]}))
+                    + list(verifier["usage_checks"](project, read)))
+        before_checks = prerequisites()
+        before = settled_snapshot(read, project, ids)
+        if not all(p for _, p in before_checks) or not all(expected_receipts(before, run).values()):
+            print("FAIL: prior live evidence is incomplete before restart; refusing to replay messages")
+            for label, passed in before_checks:
+                print_check(label, passed)
+            for tag, passed in expected_receipts(before, run).items():
+                print_check(tag, passed)
+            return "FAIL"
+        status = restart_check(daemon, project, ids, run, before, request=read)
+        after_checks = prerequisites()
+        for label, passed in after_checks:
+            print_check(label, passed)
+        return status if all(p for _, p in after_checks) else "FAIL"
+    finally:
+        daemon.stop()
+        print(f"Raw isolated daemon log remains local: {profile / 'daemon.log'}", flush=True)
 
 
 def fixture_ready(request, project, sid, member_id, provider, account_id, evidence, timeout=120):
@@ -427,19 +619,11 @@ def live_postflight(browser_status, verifier, daemon, project, ids, run):
     for label, passed in list(verifier["continuity_checks"](project, request, run, True)) + list(verifier["usage_checks"](project, request)):
         print_check(label, passed)
         results.append("PASS" if passed else "FAIL")
-    before = stable_snapshot(request, project, ids)
+    before = settled_snapshot(request, project, ids)
     passed = any(sid in ids.values() and tokens > 0 and events > 0 for sid, tokens, events in before["usage"])
     print_check("Live usage: positive tokens and events in fixture conversations", passed)
     results.append("PASS" if passed else "FAIL")
-    previous_pid = daemon.process.pid
-    daemon.stop()
-    daemon.start()
-    after = stable_snapshot(request, project, ids)
-    passed = (daemon.process.pid != previous_pid and before == after
-              and all(before["histories"][k]["memory"] for k in ("source", "reviewer"))
-              and all(any(t[1] == "completed" for t in history["turns"]) for history in before["histories"].values()))
-    print_check("Actual isolated daemon restart: receipts, bindings, roster, memory and usage persist", passed)
-    results.append("PASS" if passed else "FAIL")
+    results.append(restart_check(daemon, project, ids, run, before))
     return results
 
 
@@ -576,7 +760,7 @@ def _automated(mode, allow_live, verifier):
     return 1 if "FAIL" in results else 2 if "BLOCKED" in results else 0
 
 
-def automated(mode, allow_live, verifier, destination=None, browser_source=None):
+def automated(mode, allow_live, verifier, destination=None, browser_source=None, restart_profile=None):
     global REPORT
     if mode == "live" and not allow_live:
         return _automated(mode, allow_live, verifier)
@@ -596,6 +780,11 @@ def automated(mode, allow_live, verifier, destination=None, browser_source=None)
                 code = 0 if collected else 2
                 status = "COLLECTED" if collected else "BLOCKED"
                 print(f"Existing browser artifacts collected: {collected} (no tests run)", flush=True)
+            elif mode == "recheck-restart":
+                result = recheck_restart(restart_profile, verifier)
+                code = {"PASS": 0, "FAIL": 1, "BLOCKED": 2}[result]
+                status = result
+                report.data["gate_counts"] = {k: int(k == result) for k in ("PASS", "FAIL", "BLOCKED")}
             elif mode == "recheck-browser":
                 result = renderer_browser(browser_source or ROOT / "frontend" / "test-results" / ".last-run.json")
                 code = {"PASS": 0, "FAIL": 1, "BLOCKED": 2}[result]

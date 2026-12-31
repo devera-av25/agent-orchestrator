@@ -262,12 +262,97 @@ class RunnerTest(unittest.TestCase):
                 daemon = Mock()
                 daemon.process.pid = 1
                 daemon.start.side_effect = lambda: setattr(daemon.process, "pid", 2)
-                snapshot = {"usage": [("s", 100, 1)] if actual else [],
-                            "histories": {key: {"memory": ["note"], "turns": [("t", "completed", None, None)] if actual else []}
-                                          for key in ids}}
-                with patch("fork_local_runner.stable_snapshot", return_value=snapshot), redirect_stdout(io.StringIO()):
+                snapshot = self.restart_fixture(actual)
+                with patch("fork_local_runner.settled_snapshot", return_value=snapshot), redirect_stdout(io.StringIO()):
                     self.assertEqual(live_postflight("PASS", verifier, daemon, "project", ids, "run"),
                                      ["PASS", "PASS"] if actual else ["FAIL", "FAIL"])
+
+    @staticmethod
+    def restart_fixture(actual=True):
+        rows = {"source": ["CONTINUITY-SOURCE", "MODEL-SWITCH", "REASONING-SWITCH"],
+                "destination": ["CONTINUITY-HANDOFF"], "reviewer": ["DM", "FORWARD"]}
+        histories = {}
+        for key, tags in rows.items():
+            messages, turns = [], []
+            if actual:
+                for i, tag in enumerate(tags):
+                    tid = f"{key}-{i}"
+                    prefix = "ao-team-dm-" if tag == "DM" else "ao-team-group-"
+                    messages += [(tid+"-u", prefix+tid, tid, tag+"-run: test", "user"),
+                                 (tid+"-a", None, tid, "ACK", "assistant")]
+                    turns.append((tid, "completed", "model", "high", False))
+            histories[key] = {"memory": [("shared", "note")], "messages": messages, "turns": turns}
+        return {"histories": histories, "bindings": [("s", "m", "codex")],
+                "roster": [{"id": "m"}], "usage": [("s", 100, 1)] if actual else []}
+
+    def test_restart_diagnostics_identifies_exact_changed_section_without_text(self):
+        from copy import deepcopy
+        from fork_local_runner import restart_diagnostics, expected_receipts
+        before = self.restart_fixture()
+        after = deepcopy(before)
+        after["histories"]["reviewer"]["messages"].pop()
+        after["usage"].append(("r", 10, 1))
+        diff = restart_diagnostics(before, after)
+        self.assertEqual({k for k, v in diff.items() if not v["equal"]},
+                         {"reviewer.messages", "usage"})
+        self.assertNotIn("ACK", str(diff))
+        self.assertTrue(all(expected_receipts(before, "run").values()))
+        self.assertFalse(expected_receipts(after, "run")["FORWARD-run"])
+
+    def test_restart_does_not_pass_on_new_usage_or_missing_receipt(self):
+        from copy import deepcopy
+        from unittest.mock import Mock, patch
+        from fork_local_runner import restart_check
+        before = self.restart_fixture()
+        for change in ("usage", "messages"):
+            after = deepcopy(before)
+            if change == "usage":
+                after["usage"].append(("r", 10, 1))
+            else:
+                after["histories"]["reviewer"]["messages"].pop()
+            daemon = Mock()
+            daemon.process.pid = 1
+            daemon.start.side_effect = lambda: setattr(daemon.process, "pid", 2)
+            with patch("fork_local_runner.settled_snapshot", return_value=after), redirect_stdout(io.StringIO()):
+                self.assertEqual(restart_check(daemon, "project", {"source":"s","destination":"d","reviewer":"r"}, "run", before), "FAIL")
+
+    def test_snapshot_waits_for_three_equal_samples(self):
+        from unittest.mock import patch
+        from fork_local_runner import settled_snapshot
+        first = self.restart_fixture(False)
+        final = self.restart_fixture()
+        with patch("fork_local_runner.stable_snapshot", side_effect=[first, final, final, final]) as read:
+            self.assertEqual(settled_snapshot(None, "", {}, interval=0), final)
+            self.assertEqual(read.call_count, 4)
+
+    def test_prior_fixture_rejects_other_projects_and_incomplete_runs(self):
+        from tempfile import TemporaryDirectory
+        import json
+        from fork_local_runner import prior_fixture
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp) / ".ao" / "dev" / "fork-acceptance"
+            profile = home / "run-12345678"
+            for name in ("data", "fixture"):
+                (profile / name).mkdir(parents=True)
+            binary = profile / "ao"
+            binary.touch()
+            binary.chmod(0o700)
+            run = "821D9A6C8A89"
+            project = "ao-acceptance-" + run.lower()
+            result = {"project": project, "run": run, "results": ["PASS"]*21+["FAIL"]}
+            (profile / "result.json").write_text(json.dumps(result))
+            evidence = {k: {"outcome": "ready", "bindingVerified": True, "provider": p,
+                            "sessionId": project+"-"+str(i)}
+                        for i, (k, p) in enumerate((("source","codex"),("destination","agy"),("reviewer","codex")),1)}
+            (profile / "fixture-readiness.json").write_text(json.dumps(evidence))
+            self.assertEqual(prior_fixture(profile.name, home)[:3], (profile, project, run))
+            for bad in ("../../autoshorts", "/tmp/other", "autoshorts"):
+                with self.assertRaises(ValueError):
+                    prior_fixture(bad, home)
+            result["results"][8] = "FAIL"
+            (profile / "result.json").write_text(json.dumps(result))
+            with self.assertRaises(RuntimeError):
+                prior_fixture(profile.name, home)
 
     def test_discovery_never_accepts_metered_or_unverified_accounts(self):
         from fork_local_runner import eligible

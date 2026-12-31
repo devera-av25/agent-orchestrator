@@ -482,6 +482,7 @@ def main():
     modes.add_argument("--full", action="store_true", help="Full regression; live only with --allow-live")
     modes.add_argument("--collect-existing", action="store_true", help="Bundle existing browser diagnostics without running tests")
     modes.add_argument("--recheck-browser", action="store_true", help="Rerun only previously failed renderer browser tests")
+    modes.add_argument("--recheck-restart", metavar="RUN", help="Recheck persistence using an existing isolated live acceptance run (no model turns)")
     parser.add_argument("--browser-failures-from", help="Prior Playwright .last-run.json (default: frontend/test-results/.last-run.json)")
     parser.add_argument("--report-dir", help="Report parent directory (default: ~/Downloads)")
     parser.add_argument("--allow-live", action="store_true", help="Authorize up to six test messages via verified device subscriptions")
@@ -505,14 +506,14 @@ def main():
     args = parser.parse_args()
     if args.browser_failures_from and not args.recheck_browser:
         parser.error("--browser-failures-from requires --recheck-browser")
-    if args.quick or args.live or args.full or args.collect_existing or args.recheck_browser:
+    if args.quick or args.live or args.full or args.collect_existing or args.recheck_browser or args.recheck_restart:
         if args.project or args.seed_memory or args.usage or args.routing or args.workforce or args.collaboration or args.provider_inventory or args.mixed_workflow or args.unified or args.new_project or args.execution_routing or args.continuity or args.switches or args.locked_model or args.locked_effort or args.locked_harness or args.continuity_run != "001":
             parser.error("Automated modes do not accept existing-project verification options")
-        if (args.quick or args.collect_existing or args.recheck_browser) and args.allow_live:
+        if (args.quick or args.collect_existing or args.recheck_browser or args.recheck_restart) and args.allow_live:
             parser.error("Offline modes never run model turns")
         from fork_local_runner import automated
-        return automated("recheck-browser" if args.recheck_browser else "collect-existing" if args.collect_existing else "quick" if args.quick else "live" if args.live else "full",
-                         args.allow_live, globals(), args.report_dir, args.browser_failures_from)
+        return automated("recheck-restart" if args.recheck_restart else "recheck-browser" if args.recheck_browser else "collect-existing" if args.collect_existing else "quick" if args.quick else "live" if args.live else "full",
+                         args.allow_live, globals(), args.report_dir, args.browser_failures_from, args.recheck_restart)
     if args.report_dir:
         parser.error("--report-dir is for automated or collection modes")
     if not args.project or args.allow_live:

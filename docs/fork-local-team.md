@@ -746,3 +746,30 @@ results, stdout/stderr, and a machine-readable summary. A successful targeted
 recheck is not a full acceptance PASS and does not authorize live tests.
 Earlier non-browser failures cannot be reconstructed from old Playwright
 artifacts; identify those from captured stage logs before rerunning them.
+
+
+### Targeted isolated restart recheck (no model turns)
+
+When a completed live scenario passes every gate except the actual daemon
+restart check, reuse its existing isolated run directory rather than starting
+another six-message live scenario. Use the basename printed by that run:
+
+```sh
+python3 scripts/fork-local-acceptance.py --recheck-restart run-XXXXXXXX
+```
+
+This uses the already-built isolated binary, never a production project or the
+normal daemon. It accepts only a completed, verified three-conversation
+Codex/Antigravity fixture with successful preceding live gates. It checks the
+original six native receipts (including DM and forwarding), scoped memory,
+continuity and usage, waits for two consecutive unchanged comparisons before
+and after a real restart, and fails on any changed snapshot. It does not send,
+resume, seed, or replay model messages, use API keys, or rebuild the app.
+Do not pass `--allow-live` or delete the original isolated profile.
+
+The new Downloads ZIP contains `restart-diagnostics.json` with per-section
+counts, hashes, changed field names and fixture row IDs, plus token/event
+counts. It does not copy conversation or memory text. A restart-only PASS
+establishes persistence across this new restart, not retroactive equality
+with an earlier unrecorded snapshot. If the original fixture was deleted
+or prior evidence is incomplete, the mode stops instead of recreating it.

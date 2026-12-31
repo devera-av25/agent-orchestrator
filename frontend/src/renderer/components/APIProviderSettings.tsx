@@ -15,7 +15,7 @@ export function useAPIProviders(enabled = true) {
 		return data;
 	}});
 }
-const blank = (): APIProvider => ({id:crypto.randomUUID(), name:"DeepSeek", baseUrl:"https://api.deepseek.com", protocol:"openai-chat", enabled:true, models:[], dailyBudgetMicros:0,inputMicrosPerMillion:0,outputMicrosPerMillion:0,maxOutputTokens:512});
+const blank = (): APIProvider => ({id:crypto.randomUUID(), name:"DeepSeek", baseUrl:"https://api.deepseek.com", protocol:"openai-chat", enabled:true, models:[], dailyBudgetMicros:0,inputMicrosPerMillion:0,outputMicrosPerMillion:0,maxOutputTokens:0});
 export function APIProviderSettings() {
 	const {t}=useTranslation();
 	const registry=useAPIProviders();
@@ -58,9 +58,16 @@ export function APIProviderSettings() {
 				<label className="block text-sm">{t("team.apiBaseUrl")}<Input value={draft.baseUrl} disabled={busy} onChange={e=>update({baseUrl:e.target.value})}/></label>
 				<label className="block text-sm">{t("team.apiProtocol")}<select className="w-full rounded-md border bg-background p-2" value={draft.protocol} disabled={busy} onChange={e=>update({protocol:e.target.value})}><option value="openai-chat">OpenAI Chat Completions</option><option value="anthropic-messages">Anthropic Messages</option></select></label>
 				<label className="block text-sm">{t("team.apiKey")}<Input type="password" autoComplete="off" value={key} disabled={busy} onChange={e=>setKey(e.target.value)}/></label>
-				{(["dailyBudgetMicros","inputMicrosPerMillion","outputMicrosPerMillion"] as const).map(field=><label key={field} className="block text-sm">{t(field==="dailyBudgetMicros"?"team.apiBudget":field==="inputMicrosPerMillion"?"team.apiInputRate":"team.apiOutputRate")}<Input type="number" min="0.000001" step="any" value={draft[field]/1000000||""} disabled={busy} onChange={e=>update({[field]:Math.round(Number(e.target.value)*1000000)})}/></label>)}
-				<label className="block text-sm">{t("team.apiOutputLimit")}<Input type="number" min="1" max="8192" value={draft.maxOutputTokens} disabled={busy} onChange={e=>update({maxOutputTokens:Number(e.target.value)})}/></label>
-				<div className="flex gap-2"><Button disabled={busy||!key.trim()||!draft.name.trim()||!draft.baseUrl.startsWith("https://")||!draft.dailyBudgetMicros||!draft.inputMicrosPerMillion||!draft.outputMicrosPerMillion||!draft.maxOutputTokens} onClick={()=>void save()}>{t("team.apiDiscover")}</Button><Button variant="quiet" disabled={busy} onClick={()=>{setDraft(undefined);setKey("");}}>{t("team.collaborationClose")}</Button></div>
+				<details className="rounded-md border p-2">
+					<summary className="cursor-pointer text-sm">{t("team.apiOptionalControls")}{(draft.dailyBudgetMicros||draft.inputMicrosPerMillion||draft.outputMicrosPerMillion||draft.maxOutputTokens)>0 ? " · "+t("team.apiOverridesConfigured") : ""}</summary>
+					<div className="space-y-2 pt-2">
+					<p className="text-xs text-muted-foreground">{t("team.apiOptionalHelp")}</p>
+				{(["dailyBudgetMicros","inputMicrosPerMillion","outputMicrosPerMillion"] as const).map(field=><label key={field} className="block text-sm">{t(field==="dailyBudgetMicros"?"team.apiBudget":field==="inputMicrosPerMillion"?"team.apiInputRate":"team.apiOutputRate")}<Input type="number" min="0" step="any" placeholder={t(field==="dailyBudgetMicros"?"team.apiNoBudget":"team.apiUnknownCost")} value={draft[field]/1000000||""} disabled={busy} onChange={e=>update({[field]:Math.round(Number(e.target.value)*1000000)})}/></label>)}
+				<label className="block text-sm">{t("team.apiOutputLimit")}<Input type="number" min="0" max="10000000" step="1" placeholder={t("team.apiProviderDefault")} value={draft.maxOutputTokens||""} disabled={busy} onChange={e=>update({maxOutputTokens:Number(e.target.value)})}/></label>
+					<Button size="sm" variant="quiet" disabled={busy} onClick={()=>update({dailyBudgetMicros:0,inputMicrosPerMillion:0,outputMicrosPerMillion:0,maxOutputTokens:0})}>{t("team.apiResetOverrides")}</Button>
+					</div>
+				</details>
+				<div className="flex gap-2"><Button disabled={busy||!key.trim()||!draft.name.trim()||!draft.baseUrl.startsWith("https://")} onClick={()=>void save()}>{t("team.apiDiscover")}</Button><Button variant="quiet" disabled={busy} onClick={()=>{setDraft(undefined);setKey("");}}>{t("team.collaborationClose")}</Button></div>
 			</div>:null}
 			{notice?<p role="alert">{notice}</p>:null}
 		</div>

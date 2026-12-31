@@ -499,7 +499,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 				</ChatLinkProvider> : <p className="whitespace-pre-wrap break-words text-sm">{message.role === "user" ? originalTeamText(message.text) : message.text}</p>}
 			</div>})), ...apiRows.map(r=>({at:r.createdAt,node:<div key={"api:"+r.id} className="space-y-2 break-words text-sm">
     <p className="text-xs text-muted-foreground">{t("team.you")} → @{r.memberName} · {new Date(r.createdAt).toLocaleString()}</p><p className="whitespace-pre-wrap">{r.text}</p>
-    <p className="text-xs text-muted-foreground">{r.memberName} · {r.providerName} · {r.model} {r.effort} · API · {r.inputTokens+r.outputTokens} {t("team.apiTokens")} · ${((r.status==="completed"?r.estimatedMicros:r.reservedMicros)/1000000).toFixed(6)} {t("team.apiEstimate")}</p>
+    <p className="text-xs text-muted-foreground">{r.memberName} · {r.providerName} · {r.model} {r.effort} · API · {r.inputTokens+r.outputTokens} {t("team.apiTokens")} · {(r.status==="completed"?r.estimatedMicros:r.reservedMicros)>0 ? "$"+((r.status==="completed"?r.estimatedMicros:r.reservedMicros)/1000000).toFixed(6)+" "+t("team.apiEstimate") : t("team.apiUnknownCost")}</p>
     <p className="whitespace-pre-wrap">{r.status==="completed"?r.response:t("team.apiUncertain")}</p>
    </div>}))].sort((a,b)=>a.at.localeCompare(b.at)).map(entry=>entry.node)}
    {rows.length === 0 && apiRows.length === 0 && workspace ? <p className="text-sm text-muted-foreground">{t("team.chatNoMessages")}</p> : null}

@@ -28,7 +28,7 @@ def main():
                 passed = False
         results.append((name, passed))
         print(("PASS" if passed else "FAIL") + ": " + name, flush=True)
-    run("backend", root / "backend", ["go","test","./internal/service/apiproviders","./internal/httpd/controllers","./internal/httpd/apispec/specgen","-run","Test(DirectDeepSeek|BudgetAndUncertainNoRetry|AnthropicProtocol|APIProviderRegistry|Build_MatchesEmbedded|Workforce)"])
+    run("backend", root / "backend", ["go","test","./internal/service/apiproviders","./internal/httpd/controllers","./internal/httpd/apispec/specgen","-run","Test(DirectDeepSeek|ProviderDefaults|BudgetAndUncertainNoRetry|AnthropicProtocol|APIProviderRegistry|Build_MatchesEmbedded|Workforce)"])
     run("renderer", root / "frontend", ["npm","test","--","src/renderer/components/APIProviderSettings.test.tsx","src/renderer/components/ProjectTeamChat.test.tsx","src/renderer/lib/workforce-routing.test.ts","src/renderer/lib/execution-routing.test.ts"])
     if args.project:
         try:

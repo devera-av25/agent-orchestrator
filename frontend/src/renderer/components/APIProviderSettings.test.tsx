@@ -15,18 +15,33 @@ it("discovers DeepSeek without inference and removes the key on disable",async()
  const key=screen.getByLabelText("API key (required to connect)");
  fireEvent.change(key,{target:{value:"secret-test-key"}});
  const connect=screen.getByRole("button",{name:"Connect and discover models"});
- expect(connect).toBeDisabled();
- fireEvent.change(screen.getByLabelText("Daily estimated budget (USD, UTC)"),{target:{value:"1"}});
- fireEvent.change(screen.getByLabelText("Input USD per million tokens"),{target:{value:"0.5"}});
- fireEvent.change(screen.getByLabelText("Output USD per million tokens"),{target:{value:"1"}});
+ expect(connect).toBeEnabled();
  mocks.put.mockImplementation(async (_route,options)=>({data:{providers:[{...options.body.provider,models:[{id:"deepseek-flash",efforts:["none"],maxOutputTokens:1000}]}]}}));
  fireEvent.click(connect);
  await screen.findByText(/DeepSeek · Enabled · deepseek-flash/);
- expect(mocks.put).toHaveBeenCalledWith("/api/v1/settings/api-providers",{body:{provider:expect.objectContaining({baseUrl:"https://api.deepseek.com",protocol:"openai-chat",dailyBudgetMicros:1000000}),apiKey:"secret-test-key"}});
+ expect(mocks.put).toHaveBeenCalledWith("/api/v1/settings/api-providers",{body:{provider:expect.objectContaining({baseUrl:"https://api.deepseek.com",protocol:"openai-chat",dailyBudgetMicros:0,inputMicrosPerMillion:0,outputMicrosPerMillion:0,maxOutputTokens:0}),apiKey:"secret-test-key"}});
  expect(screen.queryByDisplayValue("secret-test-key")).toBeNull();
  expect(mocks.post).not.toHaveBeenCalled();
  mocks.post.mockResolvedValue({data:{providers:[]}});
  fireEvent.click(screen.getByRole("button",{name:"Disable and remove key"}));
  await waitFor(()=>expect(mocks.post).toHaveBeenCalledWith("/api/v1/settings/api-providers/disable",{body:{id:expect.any(String)}}));
+ view.unmount();client.clear();
+});
+
+it("clears previously configured optional overrides without changing the endpoint",async()=>{
+ const provider={id:"old",name:"DeepSeek",baseUrl:"https://api.deepseek.com",protocol:"openai-chat",enabled:true,models:[],dailyBudgetMicros:1000000,inputMicrosPerMillion:150000,outputMicrosPerMillion:600000,maxOutputTokens:512};
+ mocks.get.mockResolvedValue({data:{providers:[provider]}});
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={client}><APIProviderSettings/></QueryClientProvider>);
+ fireEvent.click(screen.getByText("API providers"));
+ fireEvent.click(await screen.findByRole("button",{name:"Edit / rediscover"}));
+ fireEvent.click(screen.getByText(/Optional spending and output overrides/));
+ expect(screen.getByLabelText("Maximum output tokens override — optional")).toHaveValue(512);
+ fireEvent.click(screen.getByRole("button",{name:"Reset optional overrides"}));
+ expect(screen.getByLabelText("Maximum output tokens override — optional")).toHaveValue(null);
+ fireEvent.change(screen.getByLabelText("API key (required to connect)"),{target:{value:"key-new"}});
+ mocks.put.mockImplementation(async (_route,options)=>({data:{providers:[options.body.provider]}}));
+ fireEvent.click(screen.getByRole("button",{name:"Connect and discover models"}));
+ await waitFor(()=>expect(mocks.put).toHaveBeenCalledWith("/api/v1/settings/api-providers",{body:{provider:expect.objectContaining({id:"old",baseUrl:provider.baseUrl,dailyBudgetMicros:0,inputMicrosPerMillion:0,outputMicrosPerMillion:0,maxOutputTokens:0}),apiKey:"key-new"}}));
  view.unmount();client.clear();
 });

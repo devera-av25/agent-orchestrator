@@ -818,9 +818,12 @@ is required for the mocked regression tests.
 
 In **AI workforce → API providers**, add a profile. DeepSeek is prefilled with
 `https://api.deepseek.com` using OpenAI Chat Completions. Enter the API key
-locally, conservative input/output USD-per-million-token rates (including
-potential cache/reasoning costs), daily estimated USD cap and maximum output
-tokens. Connect discovers models without generating text. For another API,
+locally. Spending controls and an output override are optional (collapsed by default).
+Blank budget means no app-level daily cap; blank rates mean cost unavailable,
+not free inference. Blank maximum output means provider default for OpenAI-style
+APIs, or the advertised maximum for Anthropic-style APIs which require max_tokens.
+A missing advertised limit for a required parameter blocks inference until
+rediscovery or an explicit optional override. Connect discovers models without generating text. For another API,
 provide its HTTPS base URL and explicitly choose OpenAI Chat Completions or
 Anthropic Messages; the model-list response alone cannot reliably distinguish
 these protocols. Discovery requires a compatible authenticated GET /models.
@@ -829,7 +832,7 @@ without deleting receipts. No harness or subscription is required for DeepSeek.
 
 In project group chat, select **Metered API** and optionally a specialist,
 provider, advertised model and reasoning level. Auto uses only enabled
-compatible API profiles within their configured local cap; DeepSeek prefers
+compatible API profiles within any configured local cap; DeepSeek prefers
 flash/none for short tasks and pro/high for recognized complex tasks when
 advertised. Explicit model/effort selections fail closed when unavailable.
 Clicking **Send via metered API** authorizes one request. API execution is
@@ -844,8 +847,7 @@ The daemon persists API profiles, keys and receipts in the local profile
 `api-providers.json` (0600, atomic replacement). This is owner-only storage,
 not an OS keychain or encrypted vault; protect the local data directory and
 backups. Keys are never returned by the registry endpoint. Local-only endpoints
-reject remote/grant callers. Metered requests reserve an estimated maximum
-before inference; completed usage is reconciled from reported token counters.
+reject remote/grant callers. Metered requests reserve an estimated maximum when rates and an output bound are known; completed usage is reconciled from reported token counters. A nonzero optional budget fails closed if its estimate or prior same-day charges are unknown. Unknown cost is never treated as zero-cost routing. No budget is applied when the field is blank.
 An uncertain/pending receipt retains its reservation and is not retried
 automatically. Caps are estimates, per profile and UTC day, not hard provider
 billing limits: actual rates/token accounting may differ. Set a provider-side
@@ -863,4 +865,4 @@ Omit `--project` for mocked backend and renderer regression only. With a
 running local fork, the extra checks read registry and receipt metadata without
 logging prompts or credentials. A timestamped ZIP in Downloads contains the
 test logs and summary. Live DeepSeek acceptance remains manual/explicit until
-a user configures a key and budget and chooses a metered send.
+a user configures a key and chooses a metered send. Existing nonzero overrides are preserved; use Reset optional overrides to clear them. The provider response still has a bounded transport size (2 MiB), and the state has a 64 MiB safety bound; successful replies are no longer silently truncated at 16,000 characters.

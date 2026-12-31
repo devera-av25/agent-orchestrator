@@ -485,7 +485,7 @@ describe("live execution policy catalog", () => {
 	});
 });
 
-it("routes explicit metered API sends to the selected specialist without native execution", async()=>{
+it.each([12,0])("routes explicit metered API sends without native execution (estimated micros: %i)", async(estimate)=>{
  const provider={id:"deepseek",name:"DeepSeek",enabled:true,models:[{id:"deepseek-flash",efforts:["none","high"]}]};
  let receipts:unknown[]=[];
  mocks.get.mockImplementation(async(route,options)=>{
@@ -495,7 +495,7 @@ it("routes explicit metered API sends to the selected specialist without native 
   return reply(route,options);
  });
  mocks.post.mockImplementation(async(_route,options)=>{
-  const receipt={...options.body,projectId:"p",createdAt:"2026-12-31T00:00:00Z",memberName:"AI QA Engineer",providerName:"DeepSeek",status:"completed",response:"API answer",inputTokens:10,outputTokens:5,estimatedMicros:12,reservedMicros:20};
+  const receipt={...options.body,projectId:"p",createdAt:"2026-12-31T00:00:00Z",memberName:"AI QA Engineer",providerName:"DeepSeek",status:"completed",response:"API answer",inputTokens:10,outputTokens:5,estimatedMicros:estimate,reservedMicros:estimate?20:0};
   receipts=[receipt];return {data:receipt};
  });
  const {client,view}=setup(true);
@@ -509,6 +509,7 @@ it("routes explicit metered API sends to the selected specialist without native 
  expect(mocks.post).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole("button",{name:"Send via metered API"}));
  await screen.findByText("API answer");
+ expect(screen.getByText(estimate? /\$0\.000012 estimated/ : /15 tokens.*Cost unavailable/)).toBeTruthy();
  expect(mocks.post).toHaveBeenCalledTimes(1);
  expect(mocks.post).toHaveBeenCalledWith("/api/v1/projects/{id}/api-team-messages",{params:{path:{id:"p"}},body:{id:expect.any(String),memberId:"q",providerId:"deepseek",model:"deepseek-flash",effort:"high",text:"Review test plan",allowMetered:true}});
  expect(mocks.patch).not.toHaveBeenCalled();

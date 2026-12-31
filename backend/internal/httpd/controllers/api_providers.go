@@ -33,6 +33,10 @@ func apiProviderLocal(w http.ResponseWriter, r *http.Request, dir string) bool {
 func apiProviderError(w http.ResponseWriter, r *http.Request, err error) {
 	status, code := http.StatusServiceUnavailable, "API_PROVIDER_UNAVAILABLE"
 	switch {
+	case errors.Is(err, apiproviders.ErrOutputLimit):
+		status, code = http.StatusBadRequest, "API_PROVIDER_OUTPUT_LIMIT"
+	case errors.Is(err, apiproviders.ErrBudgetUnknown):
+		status, code = http.StatusTooManyRequests, "API_PROVIDER_BUDGET_UNKNOWN"
 	case errors.Is(err, apiproviders.ErrInvalid):
 		status, code = http.StatusBadRequest, "API_PROVIDER_INVALID"
 	case errors.Is(err, apiproviders.ErrBudget):
@@ -52,6 +56,12 @@ func apiProviderError(w http.ResponseWriter, r *http.Request, err error) {
 		message = apiproviders.ErrConflict.Error()
 	case http.StatusBadGateway:
 		message = apiproviders.ErrProvider.Error()
+	}
+	if errors.Is(err, apiproviders.ErrOutputLimit) {
+		message = apiproviders.ErrOutputLimit.Error()
+	}
+	if errors.Is(err, apiproviders.ErrBudgetUnknown) {
+		message = apiproviders.ErrBudgetUnknown.Error()
 	}
 	envelope.WriteAPIError(w, r, status, "api_provider", code, message, nil)
 }

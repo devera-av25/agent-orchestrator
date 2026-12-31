@@ -162,3 +162,126 @@ func TestAnthropicProtocol(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestProviderDefaultsAndOptionalBudget(t *testing.T) {
+	ctx := context.Background()
+	s := New(t.TempDir())
+	calls := 0
+	longAnswer := strings.Repeat("a", 20000)
+	s.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "GET" {
+			return mockResponse(`{"data":[{"id":"deepseek-flash","max_output_tokens":131072}]}`), nil
+		}
+		calls++
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := body["max_tokens"]; ok {
+			t.Fatal("provider default was overridden", body)
+		}
+		return mockResponse(`{"choices":[{"message":{"content":"` + longAnswer + `"}}],"usage":{"prompt_tokens":25,"completion_tokens":10}}`), nil
+	})
+	p := Provider{ID: "deepseek", Name: "DeepSeek", BaseURL: DeepSeekURL, Protocol: OpenAIChat, Enabled: true}
+	if _, err := s.Save(ctx, SaveRequest{p, "key"}); err != nil {
+		t.Fatal(err)
+	}
+	id := Identity{ID: "qa", Name: "QA", Role: "QA"}
+	req := Request{ID: "a", MemberID: "qa", Text: "test", AllowMetered: true}
+	r, err := s.Run(ctx, "project", id, req)
+	if err != nil || r.Status != "completed" || r.Response != longAnswer || r.EstimatedMicros != 0 || r.InputTokens != 25 || r.OutputTokens != 10 || calls != 1 {
+		t.Fatal(err, r.Status, len(r.Response), r.EstimatedMicros, calls)
+	}
+	p.DailyBudgetMicros = 10000
+	if _, err := s.Save(ctx, SaveRequest{p, "key"}); err != nil {
+		t.Fatal(err)
+	}
+	req.ID = "b"
+	if _, err := s.Run(ctx, "project", id, req); !errors.Is(err, ErrBudgetUnknown) || calls != 1 {
+		t.Fatal(err, calls)
+	}
+	p.InputMicrosPerMillion = 1
+	p.OutputMicrosPerMillion = 1
+	if _, err := s.Save(ctx, SaveRequest{p, "key"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Run(ctx, "project", id, req); !errors.Is(err, ErrBudgetUnknown) || calls != 1 {
+		t.Fatal("unaccounted earlier usage", err, calls)
+	}
+}
+
+func TestProviderDefaultsAnthropicRequiredLimit(t *testing.T) {
+	ctx := context.Background()
+	s := New(t.TempDir())
+	calls := 0
+	advertised := false
+	s.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "GET" {
+			if advertised {
+				return mockResponse(`{"data":[{"id":"a","max_tokens":64000}]}`), nil
+			}
+			return mockResponse(`{"data":[{"id":"a"}]}`), nil
+		}
+		calls++
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body["max_tokens"] != float64(64000) {
+			t.Fatal("did not use advertised limit", body)
+		}
+		return mockResponse(`{"content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":3,"output_tokens":4}}`), nil
+	})
+	p := Provider{ID: "anthropic", Name: "Custom", BaseURL: "https://example.invalid/v1", Protocol: Anthropic, Enabled: true}
+	id := Identity{ID: "qa", Name: "QA", Role: "QA"}
+	req := Request{ID: "a", MemberID: "qa", Text: "test", AllowMetered: true}
+	if _, err := s.Save(ctx, SaveRequest{p, "key"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Run(ctx, "project", id, req); !errors.Is(err, ErrOutputLimit) || calls != 0 {
+		t.Fatal(err, calls)
+	}
+	advertised = true
+	if _, err := s.Save(ctx, SaveRequest{p, "key"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Run(ctx, "project", id, req); err != nil || r.Status != "completed" || calls != 1 {
+		t.Fatal(r, err, calls)
+	}
+}
+
+func TestProviderDefaultsBudgetWithAdvertisedBound(t *testing.T) {
+	ctx := context.Background()
+	s := New(t.TempDir())
+	calls := 0
+	s.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "GET" {
+			return mockResponse(`{"data":[{"id":"text","max_output_tokens":1000}]}`), nil
+		}
+		calls++
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := body["max_tokens"]; ok {
+			t.Fatal("local override unexpectedly supplied")
+		}
+		return mockResponse(`{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":20}}`), nil
+	})
+	p := Provider{ID: "custom", Name: "Custom", BaseURL: "https://example.invalid/v1", Protocol: OpenAIChat, Enabled: true, InputMicrosPerMillion: 1000000, OutputMicrosPerMillion: 1000000, DailyBudgetMicros: 1}
+	id := Identity{ID: "qa", Name: "QA", Role: "QA"}
+	req := Request{ID: "a", MemberID: "qa", Text: "test", AllowMetered: true}
+	if _, err := s.Save(ctx, SaveRequest{p, "key"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Run(ctx, "project", id, req); !errors.Is(err, ErrBudget) || calls != 0 {
+		t.Fatal(err, calls)
+	}
+	p.DailyBudgetMicros = 10000
+	if _, err := s.Save(ctx, SaveRequest{p, "key"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Run(ctx, "project", id, req); err != nil || r.EstimatedMicros != 30 || calls != 1 {
+		t.Fatal(r, err, calls)
+	}
+}

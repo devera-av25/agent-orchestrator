@@ -23,17 +23,20 @@ const (
 	OpenAIChat  = "openai-chat"
 	Anthropic   = "anthropic-messages"
 	maxResponse = 2 << 20
+	maxState    = 64 << 20
 )
 
 var (
-	mu             sync.Mutex
-	idPattern      = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
-	complexTask    = regexp.MustCompile(`(?i)\b(architecture|security|complex|debug|design|analy[sz]e|review|migration|tradeoffs?|refactor)\b`)
-	ErrInvalid     = errors.New("invalid API provider configuration or request")
-	ErrBudget      = errors.New("API provider local budget or request limit reached")
-	ErrUnavailable = errors.New("API provider unavailable or no advertised model satisfies the request")
-	ErrConflict    = errors.New("request identifier already used for a different request")
-	ErrProvider    = errors.New("provider request failed; no automatic retry")
+	mu               sync.Mutex
+	idPattern        = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
+	complexTask      = regexp.MustCompile(`(?i)\b(architecture|security|complex|debug|design|analy[sz]e|review|migration|tradeoffs?|refactor)\b`)
+	ErrInvalid       = errors.New("invalid API provider configuration or request")
+	ErrBudget        = errors.New("API provider local budget or request limit reached")
+	ErrUnavailable   = errors.New("API provider unavailable or no advertised model satisfies the request")
+	ErrConflict      = errors.New("request identifier already used for a different request")
+	ErrProvider      = errors.New("provider request failed; no automatic retry")
+	ErrOutputLimit   = errors.New("provider requires max_tokens but did not advertise a model output limit; rediscover or set an optional override")
+	ErrBudgetUnknown = errors.New("cannot enforce the optional daily budget without known token rates, a request output bound and accounted usage; review spending settings")
 )
 
 type Model struct {
@@ -131,7 +134,7 @@ func (s *Store) read() (state, error) {
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || info.Mode().Perm()&0077 != 0 || info.Size() > 64<<20 {
+	if err != nil || info.Mode().Perm()&0077 != 0 || info.Size() > maxState {
 		return st, ErrUnavailable
 	}
 	if err = json.NewDecoder(f).Decode(&st); err != nil {
@@ -149,6 +152,12 @@ func (s *Store) write(st state) error {
 	}
 	defer os.Remove(f.Name())
 	err = json.NewEncoder(f).Encode(st)
+	if err == nil {
+		info, statErr := f.Stat()
+		if statErr != nil || info.Size() > maxState {
+			err = ErrUnavailable
+		}
+	}
 	if err == nil {
 		err = f.Sync()
 	}
@@ -216,7 +225,7 @@ func validate(p *Provider) error {
 	if isDeepSeek(*p) && p.Protocol != OpenAIChat {
 		return ErrInvalid
 	}
-	if p.InputMicrosPerMillion < 1 || p.InputMicrosPerMillion > 1e9 || p.OutputMicrosPerMillion < 1 || p.OutputMicrosPerMillion > 1e9 || p.DailyBudgetMicros < 1 || p.DailyBudgetMicros > 1e9 || p.MaxOutputTokens < 1 || p.MaxOutputTokens > 8192 {
+	if p.InputMicrosPerMillion < 0 || p.InputMicrosPerMillion > 1e9 || p.OutputMicrosPerMillion < 0 || p.OutputMicrosPerMillion > 1e9 || p.DailyBudgetMicros < 0 || p.DailyBudgetMicros > 1e9 || p.MaxOutputTokens < 0 || p.MaxOutputTokens > 10000000 {
 		return ErrInvalid
 	}
 	return nil
@@ -264,6 +273,7 @@ func (s *Store) discover(ctx context.Context, p storedProvider) ([]Model, error)
 		Data []struct {
 			ID               string   `json:"id"`
 			MaxOutput        int      `json:"max_output_tokens"`
+			MaxTokens        int      `json:"max_tokens"`
 			OutputModalities []string `json:"output_modalities"`
 			Effort           struct {
 				Supported []string `json:"supported_levels"`
@@ -290,7 +300,13 @@ func (s *Store) discover(ctx context.Context, p storedProvider) ([]Model, error)
 				continue
 			}
 		}
-		item := Model{ID: m.ID, Efforts: []string{}, MaxOutputTokens: m.MaxOutput}
+		item := Model{ID: m.ID, Efforts: []string{}}
+		if p.Protocol == Anthropic && m.MaxTokens > 0 {
+			m.MaxOutput = m.MaxTokens
+		}
+		if m.MaxOutput > 0 && m.MaxOutput <= 10000000 {
+			item.MaxOutputTokens = m.MaxOutput
+		}
 		if isDeepSeek(p.Provider) {
 			item.Efforts = append(item.Efforts, "none")
 			for _, e := range m.Effort.Supported {
@@ -434,20 +450,64 @@ func selectModel(p Provider, req Request) (Model, string, bool) {
 	return Model{}, "", false
 }
 func estimatedCost(input, output int64, p Provider) int64 {
+	if p.InputMicrosPerMillion <= 0 || p.OutputMicrosPerMillion <= 0 {
+		return 0
+	}
 	return (input*p.InputMicrosPerMillion + output*p.OutputMicrosPerMillion + 999999) / 1000000
 }
-func usageToday(st state, id, day string) int64 {
+
+// Zero amounts mean the cost was not calculable, not that inference was free.
+func usageToday(st state, id, day string) (int64, bool) {
 	var total int64
 	for _, r := range st.Receipts {
 		if r.ProviderID == id && strings.HasPrefix(r.CreatedAt, day) {
+			amount := r.ReservedMicros
 			if r.Status == "completed" {
-				total += r.EstimatedMicros
-			} else {
-				total += r.ReservedMicros
+				amount = r.EstimatedMicros
 			}
+			if amount <= 0 {
+				return 0, false
+			}
+			total += amount
 		}
 	}
-	return total
+	return total, true
+}
+
+// requestOutput uses no local override by default. Anthropic-style APIs require
+// max_tokens, so use the advertised maximum rather than guessing a small cap.
+func requestOutput(p Provider, m Model) (int, bool) {
+	maximum := p.MaxOutputTokens
+	if maximum > 0 && m.MaxOutputTokens > 0 && m.MaxOutputTokens < maximum {
+		maximum = m.MaxOutputTokens
+	}
+	if p.Protocol == Anthropic && maximum == 0 {
+		maximum = m.MaxOutputTokens
+	}
+	return maximum, p.Protocol != Anthropic || maximum > 0
+}
+
+// For optional budget enforcement only: this is an estimated bound, not a
+// parameter sent to OpenAI-style endpoints. Official DeepSeek defaults are
+// used only when the model list omits the bound.
+func reservationOutput(p Provider, m Model, effort string, maximum int) int {
+	if maximum > 0 {
+		return maximum
+	}
+	if m.MaxOutputTokens > 0 {
+		return m.MaxOutputTokens
+	}
+	if isDeepSeek(p) && (m.ID == "deepseek-flash" || m.ID == "deepseek-v4-pro") {
+		switch effort {
+		case "none":
+			return 8192
+		case "max":
+			return 131072
+		default:
+			return 65536
+		}
+	}
+	return 0
 }
 func (s *Store) Run(ctx context.Context, project string, identity Identity, req Request) (Receipt, error) {
 	req.Text = strings.TrimSpace(req.Text)
@@ -486,6 +546,8 @@ func (s *Store) Run(ctx context.Context, project string, identity Identity, req 
 	var reserve int64
 	var maxOut int
 	eligible := false
+	budgetUnknown := false
+	outputUnknown := false
 	for _, p := range st.Providers {
 		if !p.Enabled || p.APIKey == "" || (req.ProviderID != "" && req.ProviderID != p.ID) {
 			continue
@@ -494,16 +556,30 @@ func (s *Store) Run(ctx context.Context, project string, identity Identity, req 
 		if !ok {
 			continue
 		}
-		eligible = true
-		maximum := p.MaxOutputTokens
-		if m.MaxOutputTokens > 0 && m.MaxOutputTokens < maximum {
-			maximum = m.MaxOutputTokens
-		}
-		cost := estimatedCost(input, int64(maximum), p.Provider)
-		if cost+usageToday(st, p.ID, day) > p.DailyBudgetMicros {
+		maximum, supported := requestOutput(p.Provider, m)
+		if !supported {
+			outputUnknown = true
 			continue
 		}
-		if chosen.ID == "" || cost < reserve {
+		eligible = true
+		bound := reservationOutput(p.Provider, m, e, maximum)
+		var cost int64
+		if bound > 0 && bound <= 10000000 {
+			cost = estimatedCost(input, int64(bound), p.Provider)
+		}
+		if p.DailyBudgetMicros > 0 {
+			used, known := usageToday(st, p.ID, day)
+			if !known || cost <= 0 {
+				budgetUnknown = true
+				continue
+			}
+			if cost > p.DailyBudgetMicros || used > p.DailyBudgetMicros-cost {
+				continue
+			}
+		}
+		// Unknown estimates are not a zero-price offer. Prefer a known
+		// estimate to an unknown one, then compare only known estimates.
+		if chosen.ID == "" || (cost > 0 && (reserve == 0 || cost < reserve)) {
 			chosen = p
 			model = m
 			effort = e
@@ -513,8 +589,14 @@ func (s *Store) Run(ctx context.Context, project string, identity Identity, req 
 	}
 	if chosen.ID == "" {
 		mu.Unlock()
+		if budgetUnknown {
+			return Receipt{}, ErrBudgetUnknown
+		}
 		if eligible {
 			return Receipt{}, ErrBudget
+		}
+		if outputUnknown {
+			return Receipt{}, ErrOutputLimit
 		}
 		return Receipt{}, ErrUnavailable
 	}
@@ -530,9 +612,6 @@ func (s *Store) Run(ctx context.Context, project string, identity Identity, req 
 	if callErr == nil && in >= 0 && out >= 0 && in+out > 0 && in <= 10000000 && out <= 10000000 {
 		r.Status = "completed"
 		r.Response = strings.ReplaceAll(answer, chosen.APIKey, "[redacted]")
-		if len(r.Response) > 16000 {
-			r.Response = strings.ToValidUTF8(r.Response[:16000], "") + "…"
-		}
 		r.InputTokens = in
 		r.OutputTokens = out
 		r.EstimatedMicros = estimatedCost(in, out, chosen.Provider)
@@ -555,7 +634,10 @@ func (s *Store) Run(ctx context.Context, project string, identity Identity, req 
 	return Receipt{}, ErrUnavailable
 }
 func (s *Store) complete(ctx context.Context, p storedProvider, model, effort string, maxOut int, messages []chatMessage) (string, int64, int64, error) {
-	body := map[string]any{"model": model, "max_tokens": maxOut, "messages": messages}
+	body := map[string]any{"model": model, "messages": messages}
+	if maxOut > 0 {
+		body["max_tokens"] = maxOut
+	}
 	if p.Protocol == Anthropic {
 		body["system"] = messages[0].Content
 		body["messages"] = messages[1:]

@@ -113,7 +113,7 @@ export function TeamExecutionPolicy({ project, member, hint = "codex", override,
 				{models.map(m=><option key={m.id} value={m.id}>{t("team.executionLocked")} · {m.label||m.id}</option>)}
 			</select></label>
 		<label className="flex flex-col gap-1">{t("team.routeEffort")}
-			<select className="rounded-md border bg-background p-2" disabled={busy||invalid} value={selection(policy.effort)} onChange={e=>set({...policy,effort:e.target.value===inherit?undefined:e.target.value===dynamic?null:e.target.value})}>
+			<select aria-label={t("team.routeEffort")} className="rounded-md border bg-background p-2" disabled={busy||invalid} value={selection(policy.effort)} onChange={e=>set({...policy,effort:e.target.value===inherit?undefined:e.target.value===dynamic?null:e.target.value})}>
 				{modeOptions(inherited.effort)}
 				{policy.effort&&!efforts.includes(policy.effort)?<option value={policy.effort} disabled>{t("team.executionLocked")} · {policy.effort}</option>:null}
 				{efforts.map(e=><option key={e} value={e}>{t("team.executionLocked")} · {e}</option>)}

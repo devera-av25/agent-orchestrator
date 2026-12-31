@@ -114,10 +114,16 @@ test("@P0 project team navigation keeps group, direct messages and usage isolate
 	await expect(group).toHaveAttribute("aria-pressed", "false");
 	await page.getByRole("combobox", { name: "Recipient conversation", exact: true }).selectOption(sessionId);
 	await expect(directRow).toBeVisible();
-    await page.getByRole("button",{name:"Advanced",exact:true}).click();
-    await expect(page.getByLabel("Reasoning effort",{exact:true})).toHaveValue("high");
-    expect(importedEfforts).toContain("low");
-    await page.keyboard.press("Escape");
+	const advanced = page.getByRole("button", { name: "Advanced", exact: true });
+	await advanced.click();
+	await expect(advanced).toHaveAttribute("aria-expanded", "true");
+	await expect(page.getByText("Execution policy", { exact: true })).toBeVisible();
+	const effort = page.getByRole("combobox", { name: "Reasoning effort", exact: true });
+	await expect(effort).toBeVisible();
+	await expect(effort).toHaveValue("high");
+	await expect.poll(() => importedEfforts).toContain("low");
+	await page.keyboard.press("Escape");
+	await expect(advanced).toHaveAttribute("aria-expanded", "false");
     await expect(groupRow).toHaveCount(0);
 	await expect(composer).toBeVisible();
 

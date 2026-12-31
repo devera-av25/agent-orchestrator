@@ -59,6 +59,16 @@ cloud cached frontend uses electron-updater 6.8.9 rather than the pinned
 missing ambient declarations, not a passing full typecheck. Use the exact
 lockfile dependencies on the validation machine.
 
+Local Mac validation of candidate `14485525`: the dependency preflight,
+31 top-level Go tests (plus 10 subtests), generated API contract, both full
+TypeScript checks and all 72 renderer tests passed. The browser fixture
+reached Advanced but its exact label locator could not locate reasoning
+effort: Playwright includes nested option text in an implicit wrapping
+label. The follow-up gives the control an explicit accessible name and
+asserts that Advanced is open, the policy editor is visible, and the
+reasoning combobox has the daemon-provided value `high`. The browser
+gate must be rerun on the follow-up commit. No inference was requested.
+
 No branch promotion is implied by the offline candidate. An actual local
 browser PASS is still required. A mock PASS is not a claim of actual native
 provider inference or real credential verification.

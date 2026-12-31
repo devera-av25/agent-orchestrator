@@ -1053,3 +1053,21 @@ at the hidden prompt or via the environment; no production project is used.
 A diagnostic ZIP is saved in Downloads. The existing legacy proposal acceptance
 remains available without `--workflow`. A sandbox-dependent skip is reported
 separately; a green mock-provider test does not prove live mixed-provider execution.
+
+#### Targeted review acceptance retry
+
+Following a live review-evidence failure, rerun only the affected API repository
+review regressions and diagnostic-report tests, then the disposable DeepSeek
+workflow:
+
+```sh
+python3 scripts/fork-api-agent-acceptance.py --workflow --review-retry --live --allow-live
+```
+
+Execution-review read tools return the explicitly shared implementation snapshot
+for approved files, not the unchanged checkout. A recorded failed check always
+requires correction; a final approval still requires an explicit reviewer PASS
+and all recorded checks passing. The runner saves a redacted
+`workflow-evidence.json` before acceptance assertions, with individual check,
+review gate and receipt-link results. It omits file content, model prose, paths
+and credentials. No extra live requests are authorized.

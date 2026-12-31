@@ -181,9 +181,97 @@ func TestRepositoryReviewGateCannotOverrideChecks(t *testing.T) {
 		{"AO_REVIEW: PASS", "passed", "approved"},
 		{"AO_REVIEW: CHANGES", "passed", "changes"},
 		{"Unclear", "passed", "unverified"},
+		{"Unclear", "failed", "changes"},
+		{"\n**AO_REVIEW: PASS**\nVerified", "passed", "approved"},
+		{"__AO_REVIEW: CHANGES__", "passed", "changes"},
+		{"`AO_REVIEW: PASS`", "passed", "approved"},
+		{"AO_REVIEW: PASS? not verified", "passed", "unverified"},
+		{"Evidence says\nAO_REVIEW: PASS", "passed", "unverified"},
+		{"> AO_REVIEW: PASS", "passed", "unverified"},
+		{"AO_REVIEW: PASS", "missing", "unverified"},
 	} {
 		if got := reviewGate(tc.verdict, workspaceAudit{Mode: "execute", Checks: map[string]string{"git-diff-check": tc.check}}); got != tc.want {
 			t.Fatal(tc, got)
 		}
+	}
+}
+
+// DeepSeek uses repository tools during review, unlike a text-only reviewer
+// on another provider. Verify the exact reviewed file version and fail-closed
+// gate, including real check failure with a nonconforming reviewer response.
+func TestRepositoryWorkflowDeepSeekReviewSnapshot(t *testing.T) {
+	root := repoFixture(t)
+	calls := 0
+	s := repoStore(t, func(r *http.Request) (*http.Response, error) {
+		calls++
+		var body struct {
+			Messages []repoMessage    `json:"messages"`
+			Tools    []map[string]any `json:"tools"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		checkRead := func(want string) {
+			t.Helper()
+			last := body.Messages[len(body.Messages)-1]
+			if last.Role != "tool" || last.Content == nil || *last.Content != want {
+				t.Fatalf("wrong read snapshot at call %d: %+v", calls, last)
+			}
+		}
+		switch calls {
+		case 1:
+			return toolReply("write", "write_file", `{"path":"README.md","content":"fixture-value\nVERIFIED  \n"}`, ""), nil
+		case 2:
+			return finalReply(), nil
+		case 3, 8:
+			if len(body.Tools) != 1 {
+				t.Fatal("reviewer should only have read tool")
+			}
+			if !strings.Contains(*body.Messages[0].Content, "Recorded local check verdicts:") {
+				t.Fatal("missing authoritative check verdicts")
+			}
+			return toolReply("review-read", "read_file", `{"path":"README.md"}`, ""), nil
+		case 4:
+			checkRead("fixture-value\nVERIFIED  \n")
+			// Real failure determines the gate even without an exact marker.
+			return finalReply(), nil
+		case 5:
+			return toolReply("correction-read", "read_file", `{"path":"README.md"}`, ""), nil
+		case 6:
+			checkRead("fixture-value\nVERIFIED  \n")
+			return toolReply("fix", "write_file", `{"path":"README.md","content":"fixture-value\nVERIFIED\n"}`, ""), nil
+		case 7:
+			return finalReply(), nil
+		case 9:
+			checkRead("fixture-value\nVERIFIED\n")
+			return mockResponse(`{"choices":[{"finish_reason":"stop","message":{"content":"\n**AO_REVIEW: PASS**\nThe submitted correction is clean."}}],"usage":{"prompt_tokens":12,"completion_tokens":5}}`), nil
+		}
+		t.Fatalf("unexpected completion %d", calls)
+		return nil, ErrProvider
+	})
+	req := repoReq("deepseek-workflow", "dev", "execute")
+	req.Text = strings.Replace(req.Text, `"files"`, `"checks":["git-diff-check"],"reviewerId":"qa","reviewerModel":"deepseek-flash","reviewerEffort":"none","files"`, 1)
+	dev, qa := Identity{ID: "dev"}, Identity{ID: "qa"}
+	got, err := s.RunRepositoryWorkflow(context.Background(), "project", dev, qa, req, root)
+	if err != nil || got.Status != "completed" || calls != 9 {
+		t.Fatal(got, err, calls)
+	}
+	h, err := New(s.dir).History("project")
+	if err != nil || len(h.Receipts) != 4 {
+		t.Fatal(h, err)
+	}
+	var a [4]workspaceAudit
+	for i, r := range h.Receipts {
+		a[i], err = receiptAudit(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a[0].Checks["git-diff-check"] != "failed" || a[1].ReviewGate != "changes" || a[1].ReviewReceipt != h.Receipts[0].ID || a[2].BaseReceipt != h.Receipts[0].ID || a[2].Checks["git-diff-check"] != "passed" || a[3].ReviewGate != "approved" || a[3].ReviewReceipt != h.Receipts[2].ID || len(a[1].Proposals) != 0 || len(a[3].Proposals) != 0 {
+		t.Fatal(a)
+	}
+	replay, err := s.RunRepositoryWorkflow(context.Background(), "project", dev, qa, req, root)
+	if err != nil || replay != got || calls != 9 {
+		t.Fatal("duplicate paid execution", err, calls)
 	}
 }

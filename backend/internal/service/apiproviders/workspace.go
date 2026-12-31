@@ -43,21 +43,52 @@ func receiptAudit(r Receipt) (workspaceAudit, error) {
 	return a, nil
 }
 
-func reviewGate(answer string, prior workspaceAudit) string {
-	first, _, _ := strings.Cut(answer, "\n")
-	if strings.TrimSpace(first) == "AO_REVIEW: CHANGES" {
-		return "changes"
+// reviewVerdict accepts only an explicit standalone verdict on the first
+// non-empty line, including common Markdown emphasis. Never infer approval
+// from prose, quoted evidence, or a later occurrence of the marker.
+func reviewVerdict(answer string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(answer), "\n")
+	first = strings.TrimSpace(first)
+	for _, wrapper := range []string{"**", "__", "`"} {
+		if strings.HasPrefix(first, wrapper) && strings.HasSuffix(first, wrapper) && len(first) > 2*len(wrapper) {
+			first = strings.TrimSpace(first[len(wrapper) : len(first)-len(wrapper)])
+			break
+		}
 	}
-	if strings.TrimSpace(first) != "AO_REVIEW: PASS" || prior.Mode != "execute" || len(prior.Checks) == 0 {
+	switch first {
+	case "AO_REVIEW: PASS":
+		return "pass"
+	case "AO_REVIEW: CHANGES":
+		return "changes"
+	default:
 		return "unverified"
 	}
+}
+
+func reviewGate(answer string, prior workspaceAudit) string {
+	verdict := reviewVerdict(answer)
+	if prior.Mode != "execute" || len(prior.Checks) == 0 {
+		if verdict == "changes" {
+			return "changes"
+		}
+		return "unverified"
+	}
+	// Local failure requires correction even if the reviewer formats its
+	// response incorrectly. Approval still requires an affirmative verdict.
+	blocked := false
 	for _, v := range prior.Checks {
 		if v == "failed" {
 			return "changes"
 		}
 		if v != "passed" {
-			return "unverified"
+			blocked = true
 		}
+	}
+	if verdict == "changes" {
+		return "changes"
+	}
+	if blocked || verdict != "pass" {
+		return "unverified"
 	}
 	return "approved"
 }

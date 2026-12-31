@@ -16,6 +16,37 @@ from urllib.request import Request, ProxyHandler, build_opener
 from fork_deepseek_live import connect_deepseek, PROVIDER, require, local_http_error, ValidationFailure, LocalAPIError
 from fork_local_runner import IsolatedDaemon, clean_env, initialize_fixture_repo, register_fixture_project, NoRedirect
 
+AUDIT_MARKER = "\n\nRepository execution (repository unchanged):\n```json\n"
+
+
+def workflow_evidence(receipts):
+    """Redacted evidence even on failure; never persist prompts, files, keys or model prose."""
+    rows = []
+    for i, receipt in enumerate(receipts[:16]):
+        _, sep, tail = str(receipt.get("response", "")).rpartition(AUDIT_MARKER)
+        try:
+            value = json.loads(tail[:-4]) if sep and tail.endswith("\n```") else {}
+            if not isinstance(value, dict):
+                value = {}
+        except (ValueError, TypeError):
+            value = {}
+        checks = value.get("checks")
+        check = checks.get("git-diff-check") if isinstance(checks, dict) else None
+        gate = value.get("reviewGate")
+        row = {
+            "stage": i + 1,
+            "completed": receipt.get("status") == "completed",
+            "auditPresent": bool(value),
+            "gitDiffCheck": check if check in ("passed", "failed", "blocked") else "absent-or-invalid",
+            "reviewGate": gate if gate in ("approved", "changes", "unverified") else "absent-or-invalid",
+            "reviewReceiptMatchesPrevious": bool(i and value.get("reviewReceipt") and value.get("reviewReceipt") == receipts[i-1].get("id")),
+            "baseReceiptMatchesInitial": bool(i and value.get("baseReceipt") and value.get("baseReceipt") == receipts[0].get("id")),
+            "workspaceRecorded": bool(value.get("workspace")),
+        }
+        rows.append(row)
+    return {"receiptCount": len(receipts), "stages": rows}
+
+
 def live(root, out, results, workflow=False):
     stage = "build isolated daemon"
     attempts = 0
@@ -78,8 +109,7 @@ def live(root, out, results, workflow=False):
             def audit(receipt):
                 require(receipt.get("status")=="completed","Agent not completed; no retry")
                 require(receipt["inputTokens"]>0 and receipt["outputTokens"]>0,"Missing aggregate usage")
-                marker="\n\nRepository execution (repository unchanged):\n```json\n"
-                _, sep, tail=receipt["response"].rpartition(marker)
+                _, sep, tail=receipt["response"].rpartition(AUDIT_MARKER)
                 require(bool(sep) and tail.endswith("\n```"),"Missing repository audit")
                 value=json.loads(tail[:-4])
                 require(1<=value["rounds"]<=4 and len(value.get("tools") or [])<=8,"Tool ceiling violated")
@@ -93,11 +123,18 @@ def live(root, out, results, workflow=False):
                       "Disposable acceptance fixture: use read_file then write_file. Preserve the original line. On initial implementation deliberately append VERIFIED followed by exactly two spaces and a newline to exercise failing git diff --check. On a correction stage remove the two trailing spaces, preserving the VERIFIED line and original line. Finish after writing. Reviewer should flag actual failing checks and approve only the corrected content."}
                 final=request(route,"POST",body)
                 before=request(route)["receipts"]
+                (out/"workflow-evidence.json").write_text(json.dumps(workflow_evidence(before),indent=2)+"\n")
                 require(len(before)==4 and final==before[-1],"Expected four completed workflow stages")
                 audits=[audit(r) for r in before]
                 require([r["memberId"] for r in before]==[members[0]["id"],members[1]["id"],members[0]["id"],members[1]["id"]],"Unexpected participant order")
                 require(audits[0]["checks"]["git-diff-check"]=="failed" and audits[2]["checks"]["git-diff-check"]=="passed","Actual check verdicts not failed then passed")
-                require(audits[1].get("reviewReceipt")==before[0]["id"] and audits[1].get("reviewGate")=="changes" and audits[2].get("baseReceipt")==before[0]["id"] and audits[3].get("reviewReceipt")==before[2]["id"] and audits[3].get("reviewGate")=="approved","Independent review and correction evidence mismatch")
+                require(audits[1].get("reviewReceipt")==before[0]["id"],"Initial review receipt link mismatch")
+                require(audits[1].get("reviewGate")=="changes","Initial review gate did not require changes")
+                require(audits[2].get("baseReceipt")==before[0]["id"],"Correction base receipt mismatch")
+                require(audits[2].get("reviewReceipt")==before[1]["id"],"Correction independent review receipt mismatch")
+                require(audits[3].get("reviewReceipt")==before[2]["id"],"Final review receipt link mismatch")
+                require(audits[3].get("reviewGate")=="approved","Final reviewer did not approve the corrected implementation")
+                passed("Independent review links and final approval")
                 def verify_workspaces():
                     for i, content in [(0,nonce+"\nVERIFIED  \n"),(2,nonce+"\nVERIFIED\n")]:
                         workspace=(daemon.data/audits[i]["workspace"]).resolve()
@@ -167,7 +204,9 @@ def main():
     parser.add_argument("--live",action="store_true")
     parser.add_argument("--allow-live",action="store_true",help="Explicitly authorize up to 16 paid DeepSeek completions in workflow mode; zero native turns")
     parser.add_argument("--workflow",action="store_true",help="Test isolated implementation, review, correction, retest and restart instead of legacy proposals")
+    parser.add_argument("--review-retry",action="store_true",help="Only rerun affected repository review regressions; requires --workflow")
     args=parser.parse_args()
+    if args.review_retry and not args.workflow: parser.error("--review-retry requires --workflow")
     if args.live != args.allow_live: parser.error("--live and --allow-live must be supplied together")
     root=Path(__file__).resolve().parent.parent
     out=Path.home()/"Downloads"/("ao-api-agent-"+datetime.datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6])
@@ -175,20 +214,30 @@ def main():
     results=[]
     with (out/"backend.log").open("w") as log:
         try:
-            run=subprocess.run(["go","test","./internal/service/apiproviders","./internal/httpd/controllers","-run",
-                                "Test(Repository|DirectDeepSeek|BudgetAndUncertainNoRetry|AnthropicProtocol|ProviderDefaults|ProviderContinuity|APIProviderRegistry)","-count=1","-v"],
+            targets = ["./internal/service/apiproviders"] if args.review_retry else ["./internal/service/apiproviders","./internal/httpd/controllers"]
+            pattern = "TestRepository(Workflow|ReviewGate|ExecutionProposal|WorkspaceWrites)" if args.review_retry else "Test(Repository|DirectDeepSeek|BudgetAndUncertainNoRetry|AnthropicProtocol|ProviderDefaults|ProviderContinuity|APIProviderRegistry)"
+            run=subprocess.run(["go","test",*targets,"-run",pattern,"-count=1","-v"],
                                cwd=root/"backend",env=clean_env(),stdout=log,stderr=subprocess.STDOUT,timeout=300)
-            results.append(("Targeted API service and controller regression",run.returncode==0))
+            results.append(("Targeted repository review regression" if args.review_retry else "Targeted API service and controller regression",run.returncode==0))
         except (OSError,subprocess.TimeoutExpired) as exc:
             print(type(exc).__name__,file=log)
             results.append(("Targeted API service and controller regression",False))
-    with (out/"renderer.log").open("w") as log:
-        try:
-            run=subprocess.run(["npm","test","--","src/renderer/lib/api-repository.test.ts"],cwd=root/"frontend",env=clean_env(),stdout=log,stderr=subprocess.STDOUT,timeout=180)
-            results.append(("Targeted repository composer regression",run.returncode==0))
-        except (OSError,subprocess.TimeoutExpired) as exc:
-            print(type(exc).__name__,file=log)
-            results.append(("Targeted repository composer regression",False))
+    if not args.review_retry:
+        with (out/"renderer.log").open("w") as log:
+            try:
+                run=subprocess.run(["npm","test","--","src/renderer/lib/api-repository.test.ts"],cwd=root/"frontend",env=clean_env(),stdout=log,stderr=subprocess.STDOUT,timeout=180)
+                results.append(("Targeted repository composer regression",run.returncode==0))
+            except (OSError,subprocess.TimeoutExpired) as exc:
+                print(type(exc).__name__,file=log)
+                results.append(("Targeted repository composer regression",False))
+    else:
+        with (out/"diagnostics.log").open("w") as log:
+            try:
+                run=subprocess.run(["python3","-m","unittest","discover","-s","scripts","-p","test_fork_api_agent_diagnostics.py"],cwd=root,env=clean_env(),stdout=log,stderr=subprocess.STDOUT,timeout=30)
+                results.append(("Redacted review diagnostics regression",run.returncode==0))
+            except (OSError,subprocess.TimeoutExpired) as exc:
+                print(type(exc).__name__,file=log)
+                results.append(("Redacted review diagnostics regression",False))
     if args.live:
         if all(ok for _,ok in results): live(root,out,results,args.workflow)
         else: results.append(("Live acceptance withheld after regression failure",False))

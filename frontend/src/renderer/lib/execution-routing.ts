@@ -129,6 +129,15 @@ type Snapshot = components["schemas"]["ConversationSnapshotResponse"];
 const modelOption = (options: ConfigOption[]) => options.find(o=>o.type==="select"&&(o.id==="model"||o.category==="model"));
 const effortOption = (options: ConfigOption[]) => options.find(o=>o.type==="select"&&(o.id==="effort"||o.category==="thought_level"||o.id==="thinking_level"||o.id==="thought_level"));
 const available = (option?: ConfigOption) => option?.choices.filter(c=>!c.unavailableReason)??[];
+const agyVariant = /^(.+)-(minimal|low|medium|high|xhigh)$/;
+
+function providerSettingsMatch(provider: TeamProvider, model: string, nativeEffort: string | undefined, settings: TeamSettings) {
+	const effort = provider==="claude" && nativeEffort==="default" ? "" : nativeEffort??"";
+	if ((model==="default" || settings.model===model) && (settings.reasoningEffort??"")===effort) return true;
+	if (provider!=="agy" || !settings.model || !effort) return false;
+	const variant = agyVariant.exec(settings.model);
+	return variant?.[1]===model && variant[2]===effort && (!settings.reasoningEffort || settings.reasoningEffort===effort);
+}
 
 // ACP effort choices belong to the current model, not the entire catalog.
 export function providerConfigModels(options: ConfigOption[], disabled: string[] = []): NativeTeamModel[] {
@@ -152,7 +161,7 @@ async function applyProviderConfigRoute(sessionId: string, provider: TeamProvide
 	// live ACP model picker exposes the base and a separate thinking control.
 	// Preserve the exact meaning of the lock, not a guessed alternative.
 	if(provider==="agy" && policy.model && !catalog.some(m=>m.id===policy.model?.id) && !disabled.includes(policy.model.id)) {
-		const variant=/^(.+)-(minimal|low|medium|high|xhigh)$/.exec(policy.model.id);
+		const variant=agyVariant.exec(policy.model.id);
 		if(variant && catalog.some(m=>m.id===variant[1])) {
 			if(policy.effort && policy.effort!==variant[2]) throw new Error("agy: locked model variant conflicts with locked reasoning.");
 			policy={...policy,model:{provider,id:variant[1]},effort:variant[2]};
@@ -175,7 +184,12 @@ async function applyProviderConfigRoute(sessionId: string, provider: TeamProvide
 		if(result.error||!result.data?.options) throw new Error(`${provider}: native ${configId} selection failed.`);
 		return result.data.options;
 	};
-	if(model !== current) {
+	// Promptless AGY sessions can expose their real ACP default before AO has
+	// saved it. Re-select the advertised current model to persist the settings
+	// through the native config endpoint; never guess or bypass confirmation.
+	const syncCurrent = provider==="agy" && !mayChange && !providerSettingsMatch(provider,model,currentEffort,fresh.settings);
+	if(model !== current || syncCurrent) {
+		assertIdle();
 		options=await set(modelOption(options)!.id,model);
 		if(modelOption(options)?.currentValue!==model) throw new Error(`${provider}: native model was not applied exactly.`);
 	}
@@ -202,7 +216,6 @@ async function applyProviderConfigRoute(sessionId: string, provider: TeamProvide
 	const nativeEffort=effortOption(options)?.currentValue;
 	if(readError||!confirmed||confirmed.sessionId!==sessionId||!safeTeamSettings(confirmed.settings)||
 		!["ready","busy"].includes(confirmed.controller)||
-		(model!=="default" && confirmed.settings.model!==model)||
-		((confirmed.settings.reasoningEffort??"")!==(provider==="claude"&&nativeEffort==="default"?"":nativeEffort??""))) throw new Error(`${provider}: native route could not be confirmed.`);
+		!providerSettingsMatch(provider,model,nativeEffort,confirmed.settings)) throw new Error(`${provider}: native route could not be confirmed.`);
 	return route;
 }

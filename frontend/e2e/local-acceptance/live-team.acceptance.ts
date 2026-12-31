@@ -59,7 +59,13 @@ async function send(page: Page, session: string, prompt: string, nativeProvider:
 	const button = page.getByRole("button", { name: `Send ${direct ? "direct" : "group"} message to ${name}` });
 	await expect(button).toBeEnabled();
 	await button.click();
-	await expect(message).toHaveValue("", { timeout: 90_000 });
+	const notice = page.getByTestId("team-delivery-notice");
+	await expect.poll(async () => await message.inputValue()==="" || (await message.isEnabled() && await notice.isVisible()), {
+		timeout: 90_000, message: `Wait for delivery outcome: ${nativeProvider} / ${session}`,
+	}).toBe(true);
+	if (await message.inputValue()!=="") {
+		throw new Error(`Delivery rejected (${nativeProvider} / ${session}): ${await notice.innerText()}`);
+	}
 }
 
 test("isolated real team routing, independent locks and continuity", async ({ page, request }) => {
@@ -97,11 +103,31 @@ test("isolated real team routing, independent locks and continuity", async ({ pa
 	expect(three.turn.model).toBe(second);
 	expect(three.turn.reasoningEffort).toBe(different);
 
+	console.log("PASS: three exact Codex receipts, independent model and reasoning switches");
 	const handoff = "CONTINUITY-HANDOFF-" + run;
+	await expect.poll(async () => {
+		const history = await read<History>(request, `/api/v1/sessions/${encodeURIComponent(ids.source)}/conversation?limit=100&outputLimit=64`);
+		return ["ready","stopped"].includes(history.controller) && !history.turns.some(t=>t.state==="queued" || t.state==="running");
+	}, { timeout: 20_000, message: "Wait for the completed source to be idle before handoff" }).toBe(true);
+	const destinationPath = `/api/v1/sessions/${encodeURIComponent(ids.destination)}/conversation`;
+	const destination = await read<History>(request, destinationPath + "?limit=1");
+	const controls = await read<components["schemas"]["ConversationConfigOptionsResponse"]>(request, destinationPath + "/config-options");
+	console.log("Destination route controls:", JSON.stringify({
+		provider, controller: destination.controller, model: destination.settings.model, reasoning: destination.settings.reasoningEffort,
+		options: controls.options.filter(o=>o.type==="select" && (["model","thought_level"].includes(o.category??"") || ["model","effort","thinking_level","thought_level"].includes(o.id))).map(o=>({
+			id:o.id, current:o.currentValue, choices:o.choices.map(c=>({value:c.value,unavailable:Boolean(c.unavailableReason)})),
+		})),
+	}));
+	// Only endpoint/status metadata, not provider response bodies or credentials.
+	page.on("response", response => {
+		const path = new URL(response.url()).pathname;
+		if (response.status()>=400 && path.startsWith(destinationPath)) console.log("Destination API failure:", response.request().method(),path,response.status());
+	});
 	await send(page, ids.destination, `${handoff}: What test value did I ask you to remember? Reply only with it. Do not modify files.`, provider);
 	const four = await receipt(request, ids.destination, handoff);
 	expect(four.reply).toContain(nonce);
 	await expect(page.getByText("Context handoff", { exact: true })).toBeVisible();
+	console.log("PASS: destination native receipt and continuity recall");
 
 	// Real UI navigation: DMs must not leak into the group feed.
 	await page.getByRole("button", { name: "Direct messages", exact: true }).click();

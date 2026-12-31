@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
-import { chooseExecutionAccount, clearExecutionPolicy, effectiveExecutionPolicy, policyProvider, resolveExecutionRoute, saveExecutionPolicy, saveWorkforceExecutionPolicy, readExecutionPolicy, readWorkforceExecutionPolicy } from "./execution-routing";
+import { applyExecutionRoute, chooseExecutionAccount, clearExecutionPolicy, effectiveExecutionPolicy, policyProvider, resolveExecutionRoute, saveExecutionPolicy, saveWorkforceExecutionPolicy, readExecutionPolicy, readWorkforceExecutionPolicy } from "./execution-routing";
 import type { NativeTeamModel } from "./team-routing";
 
 const models: NativeTeamModel[]=[
@@ -88,5 +88,55 @@ describe("independent execution preferences",()=>{
 		saveExecutionPolicy("","agent",{model:{provider:"agy",id:"plain"}});
 		expect(()=>policyProvider(effectiveExecutionPolicy("a","agent"))).toThrow("conflict");
 		expect(policyProvider(effectiveExecutionPolicy("a","agent",{provider:null}))).toBe("agy");
+	});
+});
+
+const native = vi.hoisted(() => ({get:vi.fn(),patch:vi.fn()}));
+vi.mock("./api-client", () => ({apiClient:{GET:native.get,PATCH:native.patch}}));
+
+describe("AGY native route confirmation",()=>{
+	type Snapshot = components["schemas"]["ConversationSnapshotResponse"];
+	const base = "gemini-3.8-flash";
+	const catalog = [
+		{id:"model",category:"model",type:"select",currentValue:base,choices:[{value:base,name:"Gemini Flash"}]},
+		{id:"thinking_level",category:"thought_level",type:"select",currentValue:"medium",choices:[{value:"medium",name:"Medium"}]},
+	];
+	const snapshot = (model?:string, effort?:string, controller="ready") => ({
+		sessionId:"agy-session",controller,turns:[],settings:{approvalMode:"accept-edits",model,reasoningEffort:effort},
+	}) as Snapshot;
+	const confirm = (initial:Snapshot, after:Snapshot) => {
+		let current=initial;
+		native.get.mockReset().mockImplementation(async(route:string)=>({data:route.endsWith("/config-options")?{options:catalog}:current}));
+		native.patch.mockReset().mockImplementation(async()=>{current=after;return {data:{options:catalog}};});
+	};
+	it("persists an advertised default when a promptless session has no saved model",async()=>{
+		const initial=snapshot();
+		confirm(initial,snapshot(base,"medium"));
+		await expect(applyExecutionRoute("agy-session","agy","Recall the value. Do not modify files.",{provider:"agy"},initial,[]))
+			.resolves.toMatchObject({model:base,effort:"medium"});
+		expect(native.patch).toHaveBeenCalledExactlyOnceWith("/api/v1/sessions/{sessionId}/conversation/config-options/{configId}",{params:{path:{sessionId:"agy-session",configId:"model"}},body:{value:base}});
+	});
+	it("accepts the exact advertised split AGY variant without rewriting it",async()=>{
+		const initial=snapshot(base+"-medium");
+		confirm(initial,initial);
+		await expect(applyExecutionRoute("agy-session","agy","Recall the value.",{provider:"agy"},initial,[]))
+			.resolves.toMatchObject({model:base,effort:"medium"});
+		expect(native.patch).not.toHaveBeenCalled();
+	});
+	it("reconciles a stale saved variant before dispatch and rejects an unconfirmed repair",async()=>{
+		const initial=snapshot(base+"-high");
+		confirm(initial,initial);
+		await expect(applyExecutionRoute("agy-session","agy","Recall the value.",{provider:"agy"},initial,[]))
+			.rejects.toThrow("native route could not be confirmed");
+		expect(native.patch).toHaveBeenCalledTimes(1);
+	});
+	it("never resynchronizes an active conversation or substitutes a missing lock",async()=>{
+		const initial=snapshot(undefined,undefined,"busy");
+		confirm(initial,initial);
+		await expect(applyExecutionRoute("agy-session","agy","Recall the value.",{provider:"agy"},initial,[]))
+			.rejects.toThrow("queue to drain");
+		await expect(applyExecutionRoute("agy-session","agy","Recall the value.",{model:{provider:"agy",id:"missing"}},snapshot(),[]))
+			.rejects.toThrow("no advertised model");
+		expect(native.patch).not.toHaveBeenCalled();
 	});
 });

@@ -507,7 +507,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
   </>}
 
   </>}
-		{notice ? <p role="status" className="text-sm">{notice}</p> : null}
+		{notice ? <p role="status" data-testid="team-delivery-notice" className="text-sm">{notice}</p> : null}
 		</> : null}
 	</>;
 	if (workspace) return <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-2 px-4 py-3">{chat}</div>;

@@ -50,10 +50,34 @@ regression/typecheck, browser group chat/settings/inspector check, local
 profile restart and migration checks on a disposable copy, and explicit
 review of this integration. Do not run paid provider tests by default.
 
+## Validation update — 2026-12-31
+
+- Candidate: `71f1be372933ef82c744ba2e3ddf0e6631e620a8`, fast-forward
+  from `2b8486e8e`. Updated macOS validation log confirms all 26 tests
+  across routing, workflow and titlebar navigation passed (7 seconds);
+  TypeScript `tsgo --noEmit` passed. The exact dependency installation and
+  earlier 78 renderer cases also passed. The Vite mixed-exports message is
+  a warning, not a validation failure.
+- Disposable migration/reopen: seeded a project with a workforce definition,
+  model/effort settings, native Codex session and immutable identity binding
+  using the pre-sync revision; copied its database/profile, opened with the
+  candidate, closed and reopened in a separate process. All three phases
+  preserved the checked fields. This is not a migration of production user
+  data, nor a full Electron/daemon restart.
+- Targeted browser attempt: group workspace, inspector toggle and settings
+  dialog could not start because the system Chromium executable was absent
+  (exit 127). No assertion ran; classify as BLOCKED, not a verified code
+  regression. The macOS browser check remains outstanding.
+- No model calls, provider spending, broad retests or active project changes.
+  Do not promote an unvalidated operational profile. The audited source
+  candidate is ready to publish to its isolated integration branch; promote
+  the working branch only after the remaining browser/restart review gate.
+
 ## Revised remaining roadmap
 
-1. 6.16 — source integration candidate ready; promotion blocked pending exact
-   dependency validation. Preserve Electron patch, previous working revision.
+1. 6.16 — source integration and exact-dependency targeted validation passed;
+   promotion remains gated on browser checks and final fast-forward. Preserve the
+   Electron patch and previous working revision.
 2. 6.17 — reuse native account/model catalog and tool capability discovery;
    keep direct API credentials as a secure, separately authorized path.
 3. 6.18 — consolidate native/API lifecycle, queues, receipts and scoped context;

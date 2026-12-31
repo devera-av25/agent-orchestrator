@@ -1,0 +1,159 @@
+package controllers
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/apiproviders"
+)
+
+type DisableAPIProviderRequest struct {
+	ID string `json:"id"`
+}
+
+func apiProviderLocal(w http.ResponseWriter, r *http.Request, dir string) bool {
+	if requestscope.IsLAN(r.Context()) || caller.From(r.Context()) != "" || access.CallerFrom(r.Context()).Grant != nil {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "API_PROVIDER_LOCAL_ONLY", "API providers require a local user", nil)
+		return false
+	}
+	if !filepath.IsAbs(dir) {
+		apiProviderError(w, r, apiproviders.ErrUnavailable)
+		return false
+	}
+	return true
+}
+func apiProviderError(w http.ResponseWriter, r *http.Request, err error) {
+	status, code := http.StatusServiceUnavailable, "API_PROVIDER_UNAVAILABLE"
+	switch {
+	case errors.Is(err, apiproviders.ErrInvalid):
+		status, code = http.StatusBadRequest, "API_PROVIDER_INVALID"
+	case errors.Is(err, apiproviders.ErrBudget):
+		status, code = http.StatusTooManyRequests, "API_PROVIDER_BUDGET"
+	case errors.Is(err, apiproviders.ErrConflict):
+		status, code = http.StatusConflict, "API_PROVIDER_CONFLICT"
+	case errors.Is(err, apiproviders.ErrProvider):
+		status, code = http.StatusBadGateway, "API_PROVIDER_FAILED"
+	}
+	message := "API provider unavailable"
+	switch status {
+	case http.StatusBadRequest:
+		message = apiproviders.ErrInvalid.Error()
+	case http.StatusTooManyRequests:
+		message = apiproviders.ErrBudget.Error()
+	case http.StatusConflict:
+		message = apiproviders.ErrConflict.Error()
+	case http.StatusBadGateway:
+		message = apiproviders.ErrProvider.Error()
+	}
+	envelope.WriteAPIError(w, r, status, "api_provider", code, message, nil)
+}
+func (c *SettingsController) apiProviders(w http.ResponseWriter, r *http.Request) {
+	if !apiProviderLocal(w, r, c.DataDir) {
+		return
+	}
+	store := apiproviders.New(c.DataDir)
+	var result apiproviders.Registry
+	var err error
+	if r.Method == http.MethodGet {
+		result, err = store.List()
+	} else {
+		var req apiproviders.SaveRequest
+		if !decodeConversationBodyLimit(w, r, &req, 64<<10) {
+			return
+		}
+		result, err = store.Save(r.Context(), req)
+	}
+	if err != nil {
+		apiProviderError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
+}
+func (c *SettingsController) disableAPIProvider(w http.ResponseWriter, r *http.Request) {
+	if !apiProviderLocal(w, r, c.DataDir) {
+		return
+	}
+	var req DisableAPIProviderRequest
+	if !decodeConversationBodyLimit(w, r, &req, 4096) {
+		return
+	}
+	result, err := apiproviders.New(c.DataDir).Disable(req.ID)
+	if err != nil {
+		apiProviderError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
+}
+func (c *ProjectsController) apiTeamMessages(w http.ResponseWriter, r *http.Request) {
+	if !apiProviderLocal(w, r, c.DataDir) {
+		return
+	}
+	if c.Mgr == nil {
+		apiProviderError(w, r, apiproviders.ErrUnavailable)
+		return
+	}
+	got, err := c.Mgr.Get(r.Context(), projectID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if got.Project == nil {
+		apiProviderError(w, r, apiproviders.ErrUnavailable)
+		return
+	}
+	p := got.Project
+	scope := fmt.Sprintf("%x", sha256.Sum256([]byte(string(p.ID)+"\x00"+p.Path)))
+	store := apiproviders.New(c.DataDir)
+	if r.Method == http.MethodGet {
+		history, err := store.History(scope)
+		if err != nil {
+			apiProviderError(w, r, err)
+			return
+		}
+		envelope.WriteJSON(w, http.StatusOK, history)
+		return
+	}
+	var req apiproviders.Request
+	if !decodeConversationBodyLimit(w, r, &req, 64<<10) {
+		return
+	}
+	var member domain.TeamMember
+	var found bool
+	if p.Config != nil {
+		member, found = p.Config.TeamMember(req.MemberID)
+	}
+	if !found {
+		workforceMu.Lock()
+		roster, readErr := readWorkforce(c.DataDir)
+		workforceMu.Unlock()
+		if readErr != nil {
+			apiProviderError(w, r, apiproviders.ErrUnavailable)
+			return
+		}
+		for _, m := range roster.Members {
+			if m.ID == req.MemberID {
+				member, found = m, true
+				break
+			}
+		}
+	}
+	if !found || member.Archived {
+		apiProviderError(w, r, apiproviders.ErrInvalid)
+		return
+	}
+	identity := apiproviders.Identity{ID: member.ID, Name: member.Name, Role: member.Role, Instructions: member.Instructions}
+	result, err := store.Run(r.Context(), scope, identity, req)
+	if err != nil {
+		apiProviderError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
+}

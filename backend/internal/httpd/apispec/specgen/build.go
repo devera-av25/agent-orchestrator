@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentmcp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/apiproviders"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -2579,6 +2580,11 @@ func shellTerminalOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
+		{method: http.MethodGet, path: "/api/v1/settings/api-providers", id: "listAPIProviders", tag: "settings", summary: "listAPIProviders", resps: []respUnit{{http.StatusOK, apiproviders.Registry{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusTooManyRequests, envelope.APIError{}}, {http.StatusBadGateway, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}}},
+		{method: http.MethodPut, path: "/api/v1/settings/api-providers", id: "saveAPIProvider", tag: "settings", summary: "saveAPIProvider", reqBody: apiproviders.SaveRequest{}, resps: []respUnit{{http.StatusOK, apiproviders.Registry{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusTooManyRequests, envelope.APIError{}}, {http.StatusBadGateway, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}}},
+		{method: http.MethodPost, path: "/api/v1/settings/api-providers/disable", id: "disableAPIProvider", tag: "settings", summary: "disableAPIProvider", reqBody: controllers.DisableAPIProviderRequest{}, resps: []respUnit{{http.StatusOK, apiproviders.Registry{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusTooManyRequests, envelope.APIError{}}, {http.StatusBadGateway, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}}},
+		{method: http.MethodGet, path: "/api/v1/projects/{id}/api-team-messages", id: "listAPITeamMessages", tag: "conversations", summary: "listAPITeamMessages", pathParams: []any{controllers.ProjectIDParam{}}, resps: []respUnit{{http.StatusOK, apiproviders.History{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusTooManyRequests, envelope.APIError{}}, {http.StatusBadGateway, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}}},
+		{method: http.MethodPost, path: "/api/v1/projects/{id}/api-team-messages", id: "sendAPITeamMessage", tag: "conversations", summary: "sendAPITeamMessage", pathParams: []any{controllers.ProjectIDParam{}}, reqBody: apiproviders.Request{}, resps: []respUnit{{http.StatusOK, apiproviders.Receipt{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusTooManyRequests, envelope.APIError{}}, {http.StatusBadGateway, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}}},
 		{
 			method: http.MethodGet, path: "/api/v1/projects/{id}/team-workflow", id: "getTeamWorkflow", tag: "conversations",
 			summary: "Read the latest local team workflow", pathParams: []any{controllers.ProjectIDParam{}},

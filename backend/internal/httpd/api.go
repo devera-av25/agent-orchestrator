@@ -295,7 +295,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		codexAccounts: &controllers.CodexAccountsController{Svc: deps.CodexAccounts},
 		agentAccounts: newAgentAccountsController(deps),
 		projects: &controllers.ProjectsController{
-			Mgr: deps.Projects,
+			Mgr: deps.Projects, DataDir: cfg.DataDir,
 		},
 		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks, HostID: deps.HostID},
 		sessions: &controllers.SessionsController{
@@ -508,7 +508,7 @@ func (a *API) Register(root chi.Router) {
 						return
 					}
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/connectors/{connectorId}/test" || pattern == "/api/v1/connectors/{connectorId}/connect" ||
-						pattern == "/api/v1/connectors/{connectorId}/connect/finish" {
+						pattern == "/api/v1/connectors/{connectorId}/connect/finish" || pattern == "/api/v1/settings/api-providers" || pattern == "/api/v1/projects/{id}/api-team-messages" {
 						connectorTest.ServeHTTP(w, req)
 						return
 					}

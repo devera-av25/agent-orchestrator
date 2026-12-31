@@ -484,3 +484,33 @@ describe("live execution policy catalog", () => {
 		expect(mocks.get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/models", { params: { path: { sessionId: "d" } } });
 	});
 });
+
+it("routes explicit metered API sends to the selected specialist without native execution", async()=>{
+ const provider={id:"deepseek",name:"DeepSeek",enabled:true,models:[{id:"deepseek-flash",efforts:["none","high"]}]};
+ let receipts:unknown[]=[];
+ mocks.get.mockImplementation(async(route,options)=>{
+  if(route==="/api/v1/settings/api-providers")return {data:{providers:[provider]}};
+  if(route.includes("/api-team-messages"))return {data:{receipts}};
+  if(route==="/api/v1/settings/workforce")return {data:{revision:"v",members:[]}};
+  return reply(route,options);
+ });
+ mocks.post.mockImplementation(async(_route,options)=>{
+  const receipt={...options.body,projectId:"p",createdAt:"2026-12-31T00:00:00Z",memberName:"AI QA Engineer",providerName:"DeepSeek",status:"completed",response:"API answer",inputTokens:10,outputTokens:5,estimatedMicros:12,reservedMicros:20};
+  receipts=[receipt];return {data:receipt};
+ });
+ const {client,view}=setup(true);
+ await screen.findByText("Architect recommendation");
+ fireEvent.click(await screen.findByRole("button",{name:"Metered API"}));
+ fireEvent.change(screen.getByLabelText("Mention agent"),{target:{value:"q"}});
+ fireEvent.change(screen.getByLabelText("API providers"),{target:{value:"deepseek"}});
+ fireEvent.change(screen.getByLabelText("API model"),{target:{value:"deepseek-flash"}});
+ fireEvent.change(screen.getByLabelText("API reasoning effort"),{target:{value:"high"}});
+ fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Review test plan"}});
+ expect(mocks.post).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"Send via metered API"}));
+ await screen.findByText("API answer");
+ expect(mocks.post).toHaveBeenCalledTimes(1);
+ expect(mocks.post).toHaveBeenCalledWith("/api/v1/projects/{id}/api-team-messages",{params:{path:{id:"p"}},body:{id:expect.any(String),memberId:"q",providerId:"deepseek",model:"deepseek-flash",effort:"high",text:"Review test plan",allowMetered:true}});
+ expect(mocks.patch).not.toHaveBeenCalled();
+ view.unmount();client.clear();
+});

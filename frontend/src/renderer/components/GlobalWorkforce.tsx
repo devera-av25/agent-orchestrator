@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import type { WorkforceMember } from "../lib/workforce-routing";
+import { APIProviderSettings } from "./APIProviderSettings";
 import { TeamExecutionPolicy } from "./TeamExecutionPolicy";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -40,6 +41,7 @@ export function GlobalWorkforce() {
 	return <section className="flex flex-col gap-3">
 		<p className="text-sm text-muted-foreground">{t("team.workforceHelp")}</p>
 		<div className="border-b pb-3"><TeamExecutionPolicy workforce project="" member="" onChange={()=>refreshPolicies(v=>v+1)}/></div>
+		<APIProviderSettings/>
 		{registry.isError ? <p role="alert">{t("team.workforceUnavailable")}</p> : null}
 		<div className="flex flex-wrap gap-1">{members.map(m=><Button key={m.id} type="button" size="sm" variant={draft?.id===m.id?"secondary":"quiet"} disabled={pending} onClick={()=>select(m)}>{m.name}{m.archived?" · "+t("team.archived"):""}</Button>)}
 		<Button size="sm" variant="secondary" disabled={pending || !registry.data || members.length>=32} onClick={()=>select({id:crypto.randomUUID(),name:"",role:""})}>{t("team.add")}</Button></div>

@@ -8392,6 +8392,137 @@ paths:
       summary: Atomically replace a project's display name and config
       tags:
       - projects
+  /api/v1/projects/{id}/api-team-messages:
+    get:
+      operationId: listAPITeamMessages
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiprovidersHistory'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: listAPITeamMessages
+      tags:
+      - conversations
+    post:
+      operationId: sendAPITeamMessage
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiprovidersRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiprovidersReceipt'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: sendAPITeamMessage
+      tags:
+      - conversations
   /api/v1/projects/{id}/config:
     put:
       operationId: setProjectConfig
@@ -23387,6 +23518,182 @@ paths:
         and retries its prompt
       tags:
       - settings
+  /api/v1/settings/api-providers:
+    get:
+      operationId: listAPIProviders
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiprovidersRegistry'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: listAPIProviders
+      tags:
+      - settings
+    put:
+      operationId: saveAPIProvider
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiprovidersSaveRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiprovidersRegistry'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: saveAPIProvider
+      tags:
+      - settings
+  /api/v1/settings/api-providers/disable:
+    post:
+      operationId: disableAPIProvider
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersDisableAPIProviderRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiprovidersRegistry'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: disableAPIProvider
+      tags:
+      - settings
   /api/v1/settings/archive-on-merge:
     patch:
       operationId: updateArchiveOnMerge
@@ -26826,6 +27133,178 @@ components:
       required:
       - liveSessions
       - level
+      type: object
+    ApiprovidersHistory:
+      properties:
+        receipts:
+          items:
+            $ref: '#/components/schemas/ApiprovidersReceipt'
+          type: array
+      required:
+      - receipts
+      type: object
+    ApiprovidersModel:
+      properties:
+        efforts:
+          items:
+            type: string
+          type: array
+        id:
+          type: string
+        maxOutputTokens:
+          type: integer
+      required:
+      - id
+      - efforts
+      - maxOutputTokens
+      type: object
+    ApiprovidersProvider:
+      properties:
+        baseUrl:
+          type: string
+        dailyBudgetMicros:
+          format: int64
+          type: integer
+        enabled:
+          type: boolean
+        id:
+          type: string
+        inputMicrosPerMillion:
+          format: int64
+          type: integer
+        maxOutputTokens:
+          type: integer
+        models:
+          items:
+            $ref: '#/components/schemas/ApiprovidersModel'
+          type: array
+        name:
+          type: string
+        outputMicrosPerMillion:
+          format: int64
+          type: integer
+        protocol:
+          type: string
+      required:
+      - id
+      - name
+      - baseUrl
+      - protocol
+      - enabled
+      - models
+      - inputMicrosPerMillion
+      - outputMicrosPerMillion
+      - dailyBudgetMicros
+      - maxOutputTokens
+      type: object
+    ApiprovidersReceipt:
+      properties:
+        createdAt:
+          type: string
+        effort:
+          type: string
+        estimatedMicros:
+          format: int64
+          type: integer
+        id:
+          type: string
+        inputTokens:
+          format: int64
+          type: integer
+        memberId:
+          type: string
+        memberName:
+          type: string
+        model:
+          type: string
+        outputTokens:
+          format: int64
+          type: integer
+        projectId:
+          type: string
+        providerId:
+          type: string
+        providerName:
+          type: string
+        requestedEffort:
+          type: string
+        requestedModel:
+          type: string
+        requestedProvider:
+          type: string
+        reservedMicros:
+          format: int64
+          type: integer
+        response:
+          type: string
+        status:
+          type: string
+        text:
+          type: string
+      required:
+      - id
+      - projectId
+      - memberId
+      - memberName
+      - providerId
+      - providerName
+      - model
+      - effort
+      - text
+      - response
+      - status
+      - createdAt
+      - reservedMicros
+      - estimatedMicros
+      - inputTokens
+      - outputTokens
+      - requestedProvider
+      - requestedModel
+      - requestedEffort
+      type: object
+    ApiprovidersRegistry:
+      properties:
+        providers:
+          items:
+            $ref: '#/components/schemas/ApiprovidersProvider'
+          type: array
+      required:
+      - providers
+      type: object
+    ApiprovidersRequest:
+      properties:
+        allowMetered:
+          type: boolean
+        effort:
+          type: string
+        id:
+          type: string
+        memberId:
+          type: string
+        model:
+          type: string
+        providerId:
+          type: string
+        text:
+          type: string
+      required:
+      - id
+      - memberId
+      - providerId
+      - model
+      - effort
+      - text
+      - allowMetered
+      type: object
+    ApiprovidersSaveRequest:
+      properties:
+        apiKey:
+          type: string
+        provider:
+          $ref: '#/components/schemas/ApiprovidersProvider'
+      required:
+      - provider
+      - apiKey
       type: object
     AppMemoryResponse:
       properties:
@@ -30631,6 +31110,13 @@ components:
           type: array
       required:
       - files
+      type: object
+    ControllersDisableAPIProviderRequest:
+      properties:
+        id:
+          type: string
+      required:
+      - id
       type: object
     ControllersForkSessionRequest:
       properties:

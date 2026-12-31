@@ -813,3 +813,54 @@ is intended. Check that the preset clears a typed key from another
 endpoint and that the subscription-only group send is rejected while a
 custom endpoint is configured. No full renderer suite or paid inference
 is required for the mocked regression tests.
+
+### Conventional API provider foundation (6.4–6.7)
+
+In **AI workforce → API providers**, add a profile. DeepSeek is prefilled with
+`https://api.deepseek.com` using OpenAI Chat Completions. Enter the API key
+locally, conservative input/output USD-per-million-token rates (including
+potential cache/reasoning costs), daily estimated USD cap and maximum output
+tokens. Connect discovers models without generating text. For another API,
+provide its HTTPS base URL and explicitly choose OpenAI Chat Completions or
+Anthropic Messages; the model-list response alone cannot reliably distinguish
+these protocols. Discovery requires a compatible authenticated GET /models.
+Edit/rediscover requires re-entering the key, and disable clears the stored key
+without deleting receipts. No harness or subscription is required for DeepSeek.
+
+In project group chat, select **Metered API** and optionally a specialist,
+provider, advertised model and reasoning level. Auto uses only enabled
+compatible API profiles within their configured local cap; DeepSeek prefers
+flash/none for short tasks and pro/high for recognized complex tasks when
+advertised. Explicit model/effort selections fail closed when unavailable.
+Clicking **Send via metered API** authorizes one request. API execution is
+text advice, not a native terminal/worktree agent: no tools, file changes,
+native model changes, team workflow, or automatic subscription-to-paid fallback.
+It sends the role instructions plus up to four bounded completed API exchanges
+for the same project ID/root and specialist. Native chat history is not imported.
+API receipts remain in the project group feed after restart. A generic
+provider's reasoning setting is omitted unless it has a verified adapter.
+
+The daemon persists API profiles, keys and receipts in the local profile
+`api-providers.json` (0600, atomic replacement). This is owner-only storage,
+not an OS keychain or encrypted vault; protect the local data directory and
+backups. Keys are never returned by the registry endpoint. Local-only endpoints
+reject remote/grant callers. Metered requests reserve an estimated maximum
+before inference; completed usage is reconciled from reported token counters.
+An uncertain/pending receipt retains its reservation and is not retried
+automatically. Caps are estimates, per profile and UTC day, not hard provider
+billing limits: actual rates/token accounting may differ. Set a provider-side
+limit if available. The state is deliberately bounded (32 profiles, 1500
+receipts; 100 displayed per project); when full, new sends fail closed.
+There is no automatic paid inference during discovery or acceptance.
+
+Targeted automated acceptance (no API key/inference needed):
+
+```sh
+python3 scripts/fork-api-provider-acceptance.py --project slap-rush
+```
+
+Omit `--project` for mocked backend and renderer regression only. With a
+running local fork, the extra checks read registry and receipt metadata without
+logging prompts or credentials. A timestamped ZIP in Downloads contains the
+test logs and summary. Live DeepSeek acceptance remains manual/explicit until
+a user configures a key and budget and chooses a metered send.

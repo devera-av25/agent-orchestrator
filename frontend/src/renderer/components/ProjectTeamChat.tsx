@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useUiStore } from "../stores/ui-store";
 import { ChatLinkProvider, ChatMarkdown } from "./chat/ChatMarkdown";
+import { useAPIProviders } from "./APIProviderSettings";
 import { useWorkforce } from "./GlobalWorkforce";
 import { collaborationRecommended, recommendRecipient, nativeSubscription, subscriptionAccount, subscriptionBindingAllowed, teamProviderForHarness, teamHarnessForProvider, type TeamProvider } from "../lib/workforce-routing";
 import { safeTeamSettings, routeSettingsMatch } from "../lib/team-routing";
@@ -32,7 +33,12 @@ const DIRECT = "ao-team-dm-";
 
 type Composer = {
 	group: boolean;
-	target: string;
+ apiMode?: boolean;
+ apiProvider?: string;
+ apiModel?: string;
+ apiEffort?: string;
+ apiReceipt?: {id:string; signature:string};
+ target: string;
 	draft: string;
 	pending: boolean;
 	notice: string;
@@ -91,9 +97,20 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	const candidates = [...members.filter(m=>!m.archived).map(member=>({member,sessionId:recent.find(s=>s.teamMemberId===member.id&&!s.isTerminated)?.id})),
 		...(workforce.data?.members ?? []).filter(member=>!member.archived&&!members.some(m=>m.id===member.id || m.name.toLowerCase()===member.name.toLowerCase())).map(member=>({member,sessionId:undefined}))];
 	const auto = workspace && group && !manualTarget;
-	const collaboration = auto && !composer.forwarding && collaborationRecommended(draft);
+	const apiMode = Boolean(workspace && group && composer.apiMode);
+ const collaboration = !apiMode && auto && !composer.forwarding && collaborationRecommended(draft);
  const suggested = auto && !composer.forwarding && !collaboration ? recommendRecipient(draft,candidates,composer.lastRecipient) ?? (draft.trim() && !/@\S/.test(draft) ? recommendRecipient("Implement a feature",candidates) : undefined) : undefined;
-	const target = manualTarget || suggested?.sessionId || (suggested ? "member:"+suggested.member.id : "");
+	const apiRegistry = useAPIProviders(Boolean(workspace && group));
+ const apiHistory = useQuery({queryKey:["team-api-history",project.id],enabled:Boolean(workspace && group),retry:false,refetchInterval:5000,queryFn:async()=>{
+  const {data,error}=await apiClient.GET("/api/v1/projects/{id}/api-team-messages",{params:{path:{id:project.id}}});
+  if(error||!data) throw new Error(t("team.apiSaveFailed")); return data;
+ }});
+ const apiRows=group&&workspace?(apiHistory.data?.receipts??[]):[];
+ const apiProviders=(apiRegistry.data?.providers??[]).filter(p=>p.enabled);
+ const apiProvider=apiProviders.find(p=>p.id===composer.apiProvider);
+ const apiModels=apiProvider?.models??[];
+ const apiEfforts=[...new Set(apiModels.filter(m=>!composer.apiModel||m.id===composer.apiModel).flatMap(m=>m.efforts))];
+ const target = manualTarget || suggested?.sessionId || (suggested ? "member:"+suggested.member.id : "");
 	const dormant = target.startsWith("member:") ? candidates.find(c=>c.member.id===target.slice(7))?.member : undefined;
 	const launchAccounts = useQuery({
 		queryKey:["team-workforce-accounts"], enabled:Boolean(workspace),retry:false,
@@ -128,7 +145,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	useEffect(() => {
 		const feed = feedRef.current;
 		if (feed && stickToEnd.current) feed.scrollTop = feed.scrollHeight;
-	}, [rows.length, group, target, panel, routing, rows.at(-1)?.message.text]);
+	}, [rows.length, group, target, panel, routing, rows.at(-1)?.message.text, apiRows.length, apiRows.at(-1)?.status]);
 	const selected = recent.find((session) => session.id === target);
 	const readiness = useQuery({
 		queryKey: ["team-chat-readiness", project.id, target],
@@ -242,7 +259,21 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
  const openChat = (sessionId: string) => void navigate({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: project.id, sessionId } });
 	const mention = group ? draft.match(/(?:^|\s)@([^@\n]*)$/) : null;
 	const mentionOptions = mention ? candidates.filter(c => c.member.name.toLowerCase().startsWith(mention[1].toLowerCase())) : [];
-	const send = async () => {
+	const apiMember=selected?.teamMemberId??dormant?.id;
+ const sendAPI=async()=>{
+  if(pending||!apiMode||!apiMember||!draft.trim()||!apiProviders.length||mentionOptions.length)return;
+  const text=draft.trim();
+  const signature=JSON.stringify([apiMember,composer.apiProvider??"",composer.apiModel??"",composer.apiEffort??"",text]);
+  const id=composer.apiReceipt?.signature===signature?composer.apiReceipt.id:crypto.randomUUID();
+  update({pending:true,notice:"",apiReceipt:{id,signature}});
+  try{
+   const {data,error}=await apiClient.POST("/api/v1/projects/{id}/api-team-messages",{params:{path:{id:project.id}},body:{id,memberId:apiMember,providerId:composer.apiProvider??"",model:composer.apiModel??"",effort:composer.apiEffort??"",text,allowMetered:true}});
+   if(error||!data) throw new Error(apiErrorMessage(error,t("team.apiSendFailed")));
+   update({draft:"",apiReceipt:undefined,notice:data.status==="completed"?"":t("team.apiUncertain"),forwarding:false});
+  }catch(error){update({notice:apiErrorMessage(error,t("team.apiSendFailed"))});}
+  finally{update({pending:false});void apiHistory.refetch();}
+ };
+ const send = async () => {
 		const current = useTeamChatComposers.getState().projects.get(project.id);
 		if (planning || collaboration || blocker || mentionOptions.length || !current || current.pending || current.target !== manualTarget || current.draft !== draft || current.group !== group) return;
 		const text = draft.trim();
@@ -428,7 +459,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 		<label className="text-sm"><span className={workspace ? "sr-only" : undefined}>{t("team.message")}</span><Textarea rows={workspace ? 2 : undefined} className={workspace ? "max-h-40" : undefined} placeholder={workspace ? t("team.mentionHelp") : undefined} value={draft} maxLength={4000} disabled={pending} onChange={(event) => update({ draft: event.target.value, notice: "" })} /></label>
 	</>;
 	const sendLabel = (selected || dormant) ? t(snapshot?.controller==="busy" ? "team.queueTo" : group ? "team.sendGroupTo" : "team.sendDirectTo", { name: selected ? memberName(selected) : dormant?.name }) : t("team.send");
-	const sendButton = collaboration
+	const sendButton = apiMode ? <Button type="button" disabled={pending||!apiMember||!draft.trim()||!apiProviders.length||Boolean(composer.apiProvider&&!apiProvider)||mentionOptions.length>0} onClick={()=>void sendAPI()}>{t("team.apiSend")}</Button> : collaboration
 		? <Button type="button" disabled={pending || list.isLoading || list.isError || Boolean(workforce.isError)} onClick={()=>update({planDraft:draft.trim()})}>{t("team.collaborationReview")}</Button>
 		: <Button type="button" aria-label={sendLabel} disabled={Boolean(blocker) || mentionOptions.length > 0} onClick={() => void send()}>{workspace && snapshot?.controller!=="busy" ? t("team.send") : sendLabel}</Button>;
 
@@ -453,7 +484,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 
 		{workspace && panel === "usage" ? <div className="min-h-0 flex-1 overflow-y-auto pb-3"><ProjectTeamUsage project={project} sessions={sessions} /></div> : null}
 		<div hidden={panel !== null} ref={feedRef} onScroll={(event) => { const el = event.currentTarget; stickToEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} className={workspace ? "min-h-0 flex-1 space-y-4 overflow-y-auto py-4" : "max-h-96 space-y-3 overflow-y-auto rounded-md border p-3"}>
-			{rows.map(({ session, message }) => <div key={session.id + ":" + message.id} className="min-w-0 space-y-1 break-words">
+			{[...rows.map(({ session, message }) => ({at:message.createdAt,node:<div key={session.id + ":" + message.id} className="min-w-0 space-y-1 break-words">
 				<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
 					<span className="font-medium">{message.role === "user" ? ((message.clientMessageId?.startsWith("ao-team-group-workflow-") || message.clientMessageId?.startsWith("ao-team-group-readonly-")) ? t("team.workflowTitle") : t("team.you")) + " → @" + memberName(session) : memberName(session)}</span>
 					<span>{new Date(message.createdAt).toLocaleString()}</span>
@@ -466,8 +497,12 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 				{workspace ? <ChatLinkProvider sessionId={session.id} onFileOpen={(path, line) => { useUiStore.getState().requestWorkspaceFileOpen(session.id, path, undefined, undefined, line); openChat(session.id); }}>
 					<ChatMarkdown text={message.role === "user" ? originalTeamText(message.text) : message.text} inertImages linkPreviews={false} />
 				</ChatLinkProvider> : <p className="whitespace-pre-wrap break-words text-sm">{message.role === "user" ? originalTeamText(message.text) : message.text}</p>}
-			</div>)}
-			{rows.length === 0 && workspace ? <p className="text-sm text-muted-foreground">{t("team.chatNoMessages")}</p> : null}
+			</div>})), ...apiRows.map(r=>({at:r.createdAt,node:<div key={"api:"+r.id} className="space-y-2 break-words text-sm">
+    <p className="text-xs text-muted-foreground">{t("team.you")} → @{r.memberName} · {new Date(r.createdAt).toLocaleString()}</p><p className="whitespace-pre-wrap">{r.text}</p>
+    <p className="text-xs text-muted-foreground">{r.memberName} · {r.providerName} · {r.model} {r.effort} · API · {r.inputTokens+r.outputTokens} {t("team.apiTokens")} · ${((r.status==="completed"?r.estimatedMicros:r.reservedMicros)/1000000).toFixed(6)} {t("team.apiEstimate")}</p>
+    <p className="whitespace-pre-wrap">{r.status==="completed"?r.response:t("team.apiUncertain")}</p>
+   </div>}))].sort((a,b)=>a.at.localeCompare(b.at)).map(entry=>entry.node)}
+   {rows.length === 0 && apiRows.length === 0 && workspace ? <p className="text-sm text-muted-foreground">{t("team.chatNoMessages")}</p> : null}
 		</div>
 		{!panel && (sessions.length > 32 || pages.some((page) => page.data?.hasMoreBefore)) ? <p className="text-sm text-muted-foreground">{t("team.recentOnly")}</p> : null}
 		{workspace && group && !panel ? <div className={planning ? "max-h-80 shrink-0 overflow-y-auto" : "shrink-0"}>
@@ -479,20 +514,30 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
     {messageField}
 
   {mentionOptions.length ? <div className="flex flex-wrap gap-1">{mentionOptions.map((candidate) => <Button key={candidate.member.id} size="sm" variant="secondary" disabled={pending} onClick={() => { setRouting(false); update({ target: candidate.sessionId ?? "member:"+candidate.member.id, forwarding:false, draft: draft.slice(0, mention!.index).trimEnd() + " ", notice: "" }); }}>@{candidate.member.name}</Button>)}</div> : null}
-		{(auto && suggested || preview) ? <span className="text-sm text-muted-foreground">{auto&&suggested?t("team.autoSelected",{name:suggested.member.name}):""}{preview ? " · "+preview.model+(preview.effort?" · "+preview.effort:"") : ""}</span>:null}
-		{!collaboration && ((blocker && (!workspace || draft.trim() || pending)) || mentionOptions.length) ? <p role="status" className="text-sm text-muted-foreground">{mentionOptions.length ? t("team.chooseAgent") : blocker}</p> : null}
-    {dormant && (launchProvider || launchAccount) ? <p className="text-xs text-muted-foreground">{[launchProvider, launchAccounts.data?.find(a=>a.id===launchAccount)?.name || launchAccount].filter(Boolean).join(" · ")}</p> : null}
+		{(auto && suggested || (!apiMode && preview)) ? <span className="text-sm text-muted-foreground">{auto&&suggested?t("team.autoSelected",{name:suggested.member.name}):""}{!apiMode && preview ? " · "+preview.model+(preview.effort?" · "+preview.effort:"") : ""}</span>:null}
+		{!apiMode && !collaboration && ((blocker && (!workspace || draft.trim() || pending)) || mentionOptions.length) ? <p role="status" className="text-sm text-muted-foreground">{mentionOptions.length ? t("team.chooseAgent") : blocker}</p> : null}
+    {!apiMode && dormant && (launchProvider || launchAccount) ? <p className="text-xs text-muted-foreground">{[launchProvider, launchAccounts.data?.find(a=>a.id===launchAccount)?.name || launchAccount].filter(Boolean).join(" · ")}</p> : null}
+    {workspace && group && (apiMode || apiProviders.length>0)?<Button size="sm" variant={apiMode?"secondary":"quiet"} aria-pressed={apiMode} disabled={pending} onClick={()=>update({apiMode:!apiMode,notice:"",forwarding:false})}>{t("team.apiMode")}</Button>:null}
+    {apiMode?<div className="space-y-1 text-xs">
+      {apiHistory.isError||apiRegistry.isError?<p role="alert">{t("team.apiSaveFailed")}</p>:null}
+      <p className="text-muted-foreground">{t("team.apiSendHelp")}</p>
+      <div className="flex flex-wrap gap-1">
+        <select aria-label={t("team.apiProviders")} className="rounded-md border bg-background p-1" value={composer.apiProvider??""} disabled={pending} onChange={e=>update({apiProvider:e.target.value,apiModel:"",apiEffort:""})}><option value="">{t("team.apiAuto")}</option>{apiProviders.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        {apiProvider?<select aria-label={t("team.apiModel")} className="rounded-md border bg-background p-1" disabled={pending} value={composer.apiModel??""} onChange={e=>update({apiModel:e.target.value,apiEffort:""})}><option value="">{t("team.apiDynamicModel")}</option>{apiModels.map(m=><option key={m.id} value={m.id}>{m.id}</option>)}</select>:null}
+        {apiEfforts.length?<select aria-label={t("team.apiEffort")} className="rounded-md border bg-background p-1" disabled={pending} value={composer.apiEffort??""} onChange={e=>update({apiEffort:e.target.value})}><option value="">{t("team.apiDynamicEffort")}</option>{apiEfforts.map(e=><option key={e} value={e}>{e}</option>)}</select>:null}
+      </div>
+    </div>:null}
     <div className="flex flex-wrap items-center gap-2">
       {recipientPicker}
-      <Popover onOpenChange={open=>{if(!open)setRouting(false);}}>
+      {!apiMode?<Popover onOpenChange={open=>{if(!open)setRouting(false);}}>
         <PopoverTrigger asChild><Button size="sm" variant="quiet" type="button">{t("settings.advanced")}</Button></PopoverTrigger>
         <PopoverContent side="top" align="end" className="w-96 max-w-(--radix-popover-content-available-width) max-h-(--radix-popover-content-available-height) overflow-y-auto">
           <div className="space-y-2 p-3">{recipientTools}</div>
         </PopoverContent>
-      </Popover>
+      </Popover>:null}
 
-			{canResume ? <Button size="sm" variant="secondary" type="button" disabled={pending} onClick={() => void resume()}>{t("team.resumeRecipient", { name: selected ? memberName(selected) : "" })}</Button> : null}
-		{workspace && group && draft.trim() && !composer.forwarding && !mention && !/@\S/.test(draft) && !collaboration ? <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={()=>update({planDraft:draft.trim()})}>{t("team.planCollaboration")}</Button>:null}
+			{!apiMode && canResume ? <Button size="sm" variant="secondary" type="button" disabled={pending} onClick={() => void resume()}>{t("team.resumeRecipient", { name: selected ? memberName(selected) : "" })}</Button> : null}
+		{!apiMode && workspace && group && draft.trim() && !composer.forwarding && !mention && !/@\S/.test(draft) && !collaboration ? <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={()=>update({planDraft:draft.trim()})}>{t("team.planCollaboration")}</Button>:null}
       {sendButton}
     </div>
   </div> : <>

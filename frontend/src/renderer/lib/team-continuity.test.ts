@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { components } from "../../api/schema";
-import { chooseHandoffAccount, continuityText, latestContinuitySource, originalTeamText, CONTINUITY_MARKER } from "./team-continuity";
+import { apiContinuityText, chooseHandoffAccount, continuityText, latestAPIContinuity, latestContinuitySource, originalTeamText, CONTINUITY_MARKER } from "./team-continuity";
 import type { NativeTeamModel } from "./team-routing";
 import type { TeamProvider } from "./workforce-routing";
 
@@ -53,4 +53,15 @@ describe("provider continuity",()=>{
 		const paid=account("paid","claude",0,{kind:"api_key"});
 		expect(chooseHandoffAccount([paid,agy],{},"Hi",catalogs)).toBeUndefined();
 	});
+});
+
+it("bounds API handoff to completed group receipts for the same member, scoped provider and project",()=>{
+ const base={id:"one",projectId:"scope",memberId:"m",providerId:"deepseek",status:"completed",createdAt:"2026-12-31T00:00:00Z",text:"API request"+CONTINUITY_MARKER+"nested",response:"API result"};
+ const rows=[base,{...base,id:"two",status:"uncertain",response:"uncertain secret"},{...base,id:"three",memberId:"other",response:"other member"},{...base,id:"four",providerId:"other",createdAt:"2026-01-01T00:00:00Z",response:"other provider"},{...base,id:"five",projectId:"other",createdAt:"2026-01-01T00:00:00Z",response:"other project"}];
+ expect(latestAPIContinuity(rows,"m")?.id).toBe("one");
+ const wire=apiContinuityText("Read-only",rows,"m",true);
+ expect(JSON.parse(wire.split(CONTINUITY_MARKER)[1])).toMatchObject({sourceReceipt:"one",sourceProvider:"deepseek",channel:"group",exchanges:[{request:"API request",response:"API result"}]});
+ expect(apiContinuityText("Read-only",rows,"m",false)).toBe("Read-only");
+ expect(continuityText("🧪".repeat(1900),source,history,"p","m",true,8000).length).toBeGreaterThan(0);
+ expect(new TextEncoder().encode(continuityText("🧪".repeat(1900),source,history,"p","m",true,8000)).length).toBeLessThanOrEqual(8000);
 });

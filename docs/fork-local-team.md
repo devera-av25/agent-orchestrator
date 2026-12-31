@@ -839,7 +839,7 @@ Clicking **Send via metered API** authorizes one request. API execution is
 text advice, not a native terminal/worktree agent: no tools, file changes,
 native model changes, team workflow, or automatic subscription-to-paid fallback.
 It sends the role instructions plus up to four bounded completed API exchanges
-for the same project ID/root and specialist. Native chat history is not imported.
+for the same project ID/root and specialist. Arbitrary native chat history is not imported. See the bounded group handoff below.
 API receipts remain in the project group feed after restart. A generic
 provider's reasoning setting is omitted unless it has a verified adapter.
 
@@ -853,7 +853,7 @@ automatically. Caps are estimates, per profile and UTC day, not hard provider
 billing limits: actual rates/token accounting may differ. Set a provider-side
 limit if available. The state is deliberately bounded (32 profiles, 1500
 receipts; 100 displayed per project); when full, new sends fail closed.
-There is no automatic paid inference during discovery or acceptance.
+Discovery and default acceptance never generate paid inference; live acceptance requires explicit opt-in.
 
 Targeted automated acceptance (no API key/inference needed):
 
@@ -864,5 +864,66 @@ python3 scripts/fork-api-provider-acceptance.py --project slap-rush
 Omit `--project` for mocked backend and renderer regression only. With a
 running local fork, the extra checks read registry and receipt metadata without
 logging prompts or credentials. A timestamped ZIP in Downloads contains the
-test logs and summary. Live DeepSeek acceptance remains manual/explicit until
-a user configures a key and chooses a metered send. Existing nonzero overrides are preserved; use Reset optional overrides to clear them. The provider response still has a bounded transport size (2 MiB), and the state has a 64 MiB safety bound; successful replies are no longer silently truncated at 16,000 characters.
+test logs and summary. Live DeepSeek acceptance requires explicit opt-in as described below. Existing nonzero overrides are preserved; use Reset optional overrides to clear them. The provider response still has a bounded transport size (2 MiB), and the state has a 64 MiB safety bound; successful replies are no longer silently truncated at 16,000 characters.
+
+
+### Milestone 6.8 — isolated live DeepSeek acceptance and group continuity
+
+Metered API mode remains a text-only adviser. For a read-only group follow-up
+(e.g. ending with “Do not modify files”), the composer can carry the latest
+completed same-specialist group context across native/API boundaries. Going
+from a native chat to an API provider includes only completed group exchanges
+from the exact project and member; switching back to native uses the latest
+completed project-scoped API receipts. The destination provider receives the
+bounded excerpt, not the native transcript, direct messages, tool outputs,
+other specialists' messages or worktree files. An API context transfer is part
+of the explicit metered send, not a background paid fallback. At most four
+exchanges and 6,000 UTF-8 bytes of context are appended; the original user
+request is preserved and prior context envelopes are not recursively copied.
+The native handoff marker is shown in the group feed without displaying the
+hidden context block. A delivery retry freezes the original submitted wire text
+and ID. Dynamic DeepSeek routing classifies the user's new request only, rather
+than historical excerpts, and sends an explicit thinking-mode toggle.
+
+Offline / regression only (no model turns):
+
+```sh
+python3 scripts/fork-api-provider-acceptance.py --project slap-rush
+```
+
+Consolidated live acceptance (explicitly authorizes **at most two paid DeepSeek
+requests and two Codex subscription turns**, no retries):
+
+```sh
+python3 scripts/fork-api-provider-acceptance.py --project slap-rush --live --allow-live
+```
+
+The script runs the focused regressions and the read-only check of the existing
+project before any live calls. It then builds and starts an isolated daemon on a
+fresh loopback port in a private `~/.ao/dev/fork-acceptance/deepseek-*` fixture.
+It uses an eligible Codex device subscription, never a Codex API-key fallback,
+and discovers DeepSeek models at the fixed official HTTPS Chat Completions
+endpoint. Supply a DeepSeek API key at the hidden terminal prompt (or through
+the pre-existing `DEEPSEEK_API_KEY` environment variable). The runner does not
+copy the active app's secret store or modify its provider settings. It requires
+the advertised Flash/non-thinking and Pro/low capabilities; missing capabilities
+or ambiguous deliveries stop the run without retry.
+
+The live part exercises daemon APIs using synthetic nonces: Codex → dynamic
+DeepSeek → manually locked DeepSeek → a fresh Codex conversation of the same
+specialist. It verifies positive reported input/output counters, exact receipt
+identity, isolation from a second disposable project, and a real daemon process
+restart that preserves both native replies and API receipts/registry. No
+application max-output override or guessed price is sent; the provider bills
+actual usage, so the request-count bound is not a dollar cap. Renderer unit
+regressions separately exercise both directions of the actual composer.
+The live API fixture does not claim a live browser/Electron test.
+
+The script disables the fixture API profile and clears its stored key after
+the restart comparison, including ordinary failure paths. Do not share the raw
+fixture daemon log or private data directory. A timestamped Downloads ZIP
+contains focused test logs, fixed pass/fail stages, and (when complete)
+allowlisted model/effort/token receipt metadata; no key, raw provider responses,
+native prompts, or raw daemon logs are exported. If interrupted abruptly before
+cleanup, the isolated fixture may retain its credential and must be treated as
+private. An unsuccessful check does not authorize extra model calls.

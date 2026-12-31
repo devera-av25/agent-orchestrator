@@ -402,6 +402,8 @@ func messagesFor(st state, project string, member Identity, req Request) []chatM
 		if r.ProjectID != project || r.MemberID != member.ID || r.Status != "completed" {
 			continue
 		}
+		original, _, _ := strings.Cut(r.Text, "\n\n[AO continuity context v1]\n")
+		r.Text = original
 		size := len(r.Text) + len(r.Response)
 		if size > remaining {
 			break
@@ -424,9 +426,10 @@ func contains(items []string, value string) bool {
 }
 func selectModel(p Provider, req Request) (Model, string, bool) {
 	models := append([]Model(nil), p.Models...)
+	text, _, _ := strings.Cut(req.Text, "\n\n[AO continuity context v1]\n")
 	if isDeepSeek(p) && req.Model == "" {
 		preferred := "deepseek-flash"
-		if complexTask.MatchString(req.Text) {
+		if complexTask.MatchString(text) {
 			preferred = "deepseek-v4-pro"
 		}
 		sort.SliceStable(models, func(i, j int) bool { return models[i].ID == preferred && models[j].ID != preferred })
@@ -438,7 +441,7 @@ func selectModel(p Provider, req Request) (Model, string, bool) {
 		effort := req.Effort
 		if effort == "" && len(m.Efforts) > 0 {
 			effort = "none"
-			if complexTask.MatchString(req.Text) && contains(m.Efforts, "high") {
+			if complexTask.MatchString(text) && contains(m.Efforts, "high") {
 				effort = "high"
 			}
 		}
@@ -670,6 +673,11 @@ func (s *Store) complete(ctx context.Context, p storedProvider, model, effort st
 	body["stream"] = false
 	if effort != "" && isDeepSeek(p.Provider) {
 		body["reasoning_effort"] = effort
+		mode := "enabled"
+		if effort == "none" {
+			mode = "disabled"
+		}
+		body["thinking"] = map[string]string{"type": mode}
 	}
 	var res struct {
 		Choices []struct {

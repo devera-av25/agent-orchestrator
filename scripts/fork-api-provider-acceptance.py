@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Targeted API-provider regression and local read-only API acceptance; no inference."""
+"""Targeted API-provider regression and local API acceptance; live inference is explicit and isolated."""
 import argparse
 import datetime
 import json
+import os
 from pathlib import Path
 import subprocess
 import urllib.request
@@ -12,7 +13,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", help="Optional existing local project for read-only API receipt checks")
     parser.add_argument("--port", type=int, default=3579)
+    parser.add_argument("--live", action="store_true", help="Run isolated DeepSeek/Codex acceptance after focused regressions")
+    parser.add_argument("--allow-live", action="store_true", help="Authorize at most two paid DeepSeek requests and two Codex subscription turns")
     args = parser.parse_args()
+    if args.live != args.allow_live:
+        parser.error("--live and --allow-live must be used together")
     root = Path(__file__).resolve().parent.parent
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path.home() / "Downloads" / ("ao-api-provider-" + stamp)
@@ -21,15 +26,16 @@ def main():
     def run(name, cwd, command):
         with (out / (name + ".log")).open("w") as log:
             try:
-                result = subprocess.run(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, timeout=300, check=False)
+                result = subprocess.run(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, timeout=300, check=False, env={k:v for k,v in os.environ.items() if k!="DEEPSEEK_API_KEY"})
                 passed = result.returncode == 0
             except (OSError, subprocess.TimeoutExpired) as exc:
                 print(type(exc).__name__, file=log)
                 passed = False
         results.append((name, passed))
         print(("PASS" if passed else "FAIL") + ": " + name, flush=True)
-    run("backend", root / "backend", ["go","test","./internal/service/apiproviders","./internal/httpd/controllers","./internal/httpd/apispec/specgen","-run","Test(DirectDeepSeek|ProviderDefaults|BudgetAndUncertainNoRetry|AnthropicProtocol|APIProviderRegistry|Build_MatchesEmbedded|Workforce)"])
-    run("renderer", root / "frontend", ["npm","test","--","src/renderer/components/APIProviderSettings.test.tsx","src/renderer/components/ProjectTeamChat.test.tsx","src/renderer/lib/workforce-routing.test.ts","src/renderer/lib/execution-routing.test.ts"])
+    run("backend", root / "backend", ["go","test","./internal/service/apiproviders","./internal/httpd/controllers","./internal/httpd/apispec/specgen","-run","Test(DirectDeepSeek|ProviderDefaults|ProviderContinuity|BudgetAndUncertainNoRetry|AnthropicProtocol|APIProviderRegistry|Build_MatchesEmbedded|Workforce)"])
+    run("renderer", root / "frontend", ["npm","test","--","src/renderer/components/APIProviderSettings.test.tsx","src/renderer/components/ProjectTeamChat.test.tsx","src/renderer/lib/workforce-routing.test.ts","src/renderer/lib/execution-routing.test.ts","src/renderer/lib/team-continuity.test.ts"])
+    run("runner", root / "scripts", ["python3", "-m", "unittest", "fork_deepseek_live_test"])
     if args.project:
         try:
             from urllib.parse import quote
@@ -47,7 +53,13 @@ def main():
             # Do not write provider bodies, keys or project prompts into diagnostics.
             results.append(("local read-only registry and receipts",False))
             (out/"local.log").write_text(type(exc).__name__+"\n")
-    summary="\n".join(("PASS" if passed else "FAIL")+": "+name for name,passed in results)+"\nNo live inference requested.\n"
+    if args.live:
+        if all(passed for _,passed in results):
+            from fork_deepseek_live import live
+            results.extend(live(out, root))
+        else:
+            results.append(("Live checks withheld because regressions did not pass",False))
+    summary="\n".join(("PASS" if passed else "FAIL")+": "+name for name,passed in results)+("\nLive acceptance requested: maximum two DeepSeek requests and two Codex turns; no automatic retries.\n" if args.live else "\nNo live inference requested.\n")
     (out/"summary.txt").write_text(summary)
     archive=out.with_suffix(".zip")
     with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED) as z:

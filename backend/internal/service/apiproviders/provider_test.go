@@ -36,10 +36,10 @@ func TestDirectDeepSeek(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		if calls == 1 && (body["model"] != "deepseek-flash" || body["reasoning_effort"] != "none") {
+		if calls == 1 && (body["model"] != "deepseek-flash" || body["reasoning_effort"] != "none" || body["thinking"].(map[string]any)["type"] != "disabled") {
 			t.Fatal(body)
 		}
-		if calls == 2 && (body["model"] != "deepseek-v4-pro" || body["reasoning_effort"] != "high") {
+		if calls == 2 && (body["model"] != "deepseek-v4-pro" || body["reasoning_effort"] != "high" || body["thinking"].(map[string]any)["type"] != "enabled") {
 			t.Fatal(body)
 		}
 		return mockResponse(`{"choices":[{"message":{"content":"answer"}}],"usage":{"prompt_tokens":25,"completion_tokens":10}}`), nil
@@ -283,5 +283,26 @@ func TestProviderDefaultsBudgetWithAdvertisedBound(t *testing.T) {
 	}
 	if r, err := s.Run(ctx, "project", id, req); err != nil || r.EstimatedMicros != 30 || calls != 1 {
 		t.Fatal(r, err, calls)
+	}
+}
+
+func TestProviderContinuityRouting(t *testing.T) {
+	marker := "\n\n[AO continuity context v1]\n"
+	p := Provider{BaseURL: DeepSeekURL, Models: []Model{{ID: "deepseek-flash", Efforts: []string{"none", "high"}}, {ID: "deepseek-v4-pro", Efforts: []string{"none", "high"}}}}
+	id := Identity{ID: "m"}
+	req := Request{Text: "Recall value" + marker + "review architecture"}
+	model, effort, ok := selectModel(p, req)
+	if !ok || model.ID != "deepseek-flash" || effort != "none" {
+		t.Fatal("context changed route", model, effort)
+	}
+	st := state{Receipts: []Receipt{
+		{ProjectID: "p", MemberID: "m", Status: "completed", Text: "previous" + marker + "nested", Response: "previous reply"},
+		{ProjectID: "other", MemberID: "m", Status: "completed", Text: "other project", Response: "secret"},
+		{ProjectID: "p", MemberID: "other", Status: "completed", Text: "other member", Response: "secret"},
+		{ProjectID: "p", MemberID: "m", Status: "uncertain", Text: "uncertain", Response: "secret"},
+	}}
+	messages := messagesFor(st, "p", id, req)
+	if len(messages) != 4 || messages[1].Content != "previous" || messages[2].Content != "previous reply" || messages[3].Content != req.Text {
+		t.Fatal("invalid continuity projection")
 	}
 }

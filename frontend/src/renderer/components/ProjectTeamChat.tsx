@@ -8,7 +8,7 @@ import { safeTeamSettings, routeSettingsMatch } from "../lib/team-routing";
 import { useSettings } from "../hooks/useSettings";
 import { TeamExecutionPolicy } from "./TeamExecutionPolicy";
 import { applyExecutionRoute, chooseExecutionAccount, effectiveExecutionPolicy, policyProvider, providerConfigModels, resolveExecutionRoute, type ExecutionPolicy, type ExecutionPolicyOverride } from "../lib/execution-routing";
-import { chooseHandoffAccount, continuityText, handoffRequested, idleForHandoff, latestContinuitySource, localTeamSession, originalTeamText } from "../lib/team-continuity";
+import { apiContinuityText, chooseHandoffAccount, continuityText, handoffRequested, idleForHandoff, latestAPIContinuity, latestContinuitySource, localTeamSession, originalTeamText } from "../lib/team-continuity";
 import type { NativeTeamModel } from "../lib/team-routing";
 import { ProjectTeamRouting } from "./ProjectTeamRouting";
 import { ProjectTeamUsage } from "./ProjectTeamUsage";
@@ -37,7 +37,7 @@ type Composer = {
  apiProvider?: string;
  apiModel?: string;
  apiEffort?: string;
- apiReceipt?: {id:string; signature:string};
+ apiReceipt?: {id:string; signature:string; wireText:string};
  target: string;
 	draft: string;
 	pending: boolean;
@@ -264,10 +264,26 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
   if(pending||!apiMode||!apiMember||!draft.trim()||!apiProviders.length||mentionOptions.length)return;
   const text=draft.trim();
   const signature=JSON.stringify([apiMember,composer.apiProvider??"",composer.apiModel??"",composer.apiEffort??"",text]);
-  const id=composer.apiReceipt?.signature===signature?composer.apiReceipt.id:crypto.randomUUID();
-  update({pending:true,notice:"",apiReceipt:{id,signature}});
+  const current=useTeamChatComposers.getState().projects.get(project.id);
+  if(!current || current.pending || current.draft!==draft || !current.apiMode || !current.group) return;
+  const retry=current.apiReceipt?.signature===signature?current.apiReceipt:undefined;
+  const id=retry?.id??crypto.randomUUID();
+  let wireText=retry?.wireText??text;
+  update({pending:true,notice:""});
   try{
-   const {data,error}=await apiClient.POST("/api/v1/projects/{id}/api-team-messages",{params:{path:{id:project.id}},body:{id,memberId:apiMember,providerId:composer.apiProvider??"",model:composer.apiModel??"",effort:composer.apiEffort??"",text,allowMetered:true}});
+   if(!retry && handoffRequested(text)){
+    const scoped=recent.filter(s=>localTeamSession(s,project.id,apiMember));
+    const refreshed=new Map(await Promise.all(scoped.map(async s=>[s.id,await historyQuery(s.id).queryFn()] as const)));
+    const source=latestContinuitySource(scoped,refreshed,project.id,apiMember,true);
+    const history=await apiHistory.refetch();
+    if(history.isError||!history.data) throw new Error(t("team.chatLoadFailed"));
+    const prior=latestAPIContinuity(history.data.receipts,apiMember);
+    if(source && (!prior || Date.parse(source.at)>Date.parse(prior.createdAt))){
+     wireText=continuityText(text,source.session,source.history,project.id,apiMember,true,8000);
+    }
+   }
+   update({apiReceipt:{id,signature,wireText}});
+   const {data,error}=await apiClient.POST("/api/v1/projects/{id}/api-team-messages",{params:{path:{id:project.id}},body:{id,memberId:apiMember,providerId:composer.apiProvider??"",model:composer.apiModel??"",effort:composer.apiEffort??"",text:wireText,allowMetered:true}});
    if(error||!data) throw new Error(apiErrorMessage(error,t("team.apiSendFailed")));
    update({draft:"",apiReceipt:undefined,notice:data.status==="completed"?"":t("team.apiUncertain"),forwarding:false});
   }catch(error){update({notice:apiErrorMessage(error,t("team.apiSendFailed"))});}
@@ -402,6 +418,20 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 					}
 				}
 			}
+            if(secure && group && workspace && handoffRequested(text) && !retry?.submitted && !ambiguous) {
+                const member=logicalMember?.id??selected?.teamMemberId;
+                if(member && (apiProviders.length>0 || apiRows.length>0)) {
+                    const history=await apiHistory.refetch();
+                    if(history.isError||!history.data) throw new Error(t("team.chatLoadFailed"));
+                    const previous=latestAPIContinuity(history.data.receipts,member);
+                    if(previous) {
+                        const native=await loadContinuitySource(member);
+                        if(!native || Date.parse(previous.createdAt)>Date.parse(native.at)) {
+                            wireText=apiContinuityText(text,history.data.receipts,member,true);
+                        }
+                    }
+                }
+            }
 			update({...(sessionId!==target?{target:sessionId}:{}),receipt:{target:sessionId,text,group,id,secure,autoRoute,policy:executionPolicy,accountId:requestedAccountId,wireText,submitted:true}});
 			ambiguous=true;
 			const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/conversation/messages", { params: { path: { sessionId }, }, body: { text: wireText, clientMessageId: id } });
@@ -498,7 +528,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 					<ChatMarkdown text={message.role === "user" ? originalTeamText(message.text) : message.text} inertImages linkPreviews={false} />
 				</ChatLinkProvider> : <p className="whitespace-pre-wrap break-words text-sm">{message.role === "user" ? originalTeamText(message.text) : message.text}</p>}
 			</div>})), ...apiRows.map(r=>({at:r.createdAt,node:<div key={"api:"+r.id} className="space-y-2 break-words text-sm">
-    <p className="text-xs text-muted-foreground">{t("team.you")} → @{r.memberName} · {new Date(r.createdAt).toLocaleString()}</p><p className="whitespace-pre-wrap">{r.text}</p>
+    <p className="text-xs text-muted-foreground">{t("team.you")} → @{r.memberName} · {new Date(r.createdAt).toLocaleString()}</p><p className="whitespace-pre-wrap">{originalTeamText(r.text)}</p>{r.text!==originalTeamText(r.text)?<span className="text-xs text-muted-foreground">{t("team.handoffContext")}</span>:null}
     <p className="text-xs text-muted-foreground">{r.memberName} · {r.providerName} · {r.model} {r.effort} · API · {r.inputTokens+r.outputTokens} {t("team.apiTokens")} · {(r.status==="completed"?r.estimatedMicros:r.reservedMicros)>0 ? "$"+((r.status==="completed"?r.estimatedMicros:r.reservedMicros)/1000000).toFixed(6)+" "+t("team.apiEstimate") : t("team.apiUnknownCost")}</p>
     <p className="whitespace-pre-wrap">{r.status==="completed"?r.response:t("team.apiUncertain")}</p>
    </div>}))].sort((a,b)=>a.at.localeCompare(b.at)).map(entry=>entry.node)}

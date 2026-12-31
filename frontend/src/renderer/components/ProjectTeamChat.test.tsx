@@ -515,3 +515,62 @@ it.each([12,0])("routes explicit metered API sends without native execution (est
  expect(mocks.patch).not.toHaveBeenCalled();
  view.unmount();client.clear();
 });
+
+it("hands completed native group context to the same API agent without leaking DMs and freezes retries", async()=>{
+ const provider={id:"deepseek",name:"DeepSeek",enabled:true,models:[{id:"deepseek-flash",efforts:["none","high"]}]};
+ mocks.get.mockImplementation(async(route,options)=>{
+  if(route==="/api/v1/settings/api-providers")return {data:{providers:[provider]}};
+  if(route.includes("/api-team-messages"))return {data:{receipts:[]}};
+  if(route==="/api/v1/settings/workforce")return {data:{revision:"v",members:[]}};
+  if(route==="/api/v1/sessions")return {data:{sessions:sessions.map(s=>({...s,projectId:"p"}))}};
+  if(options.params?.path?.sessionId==="a")return {data:snapshot("a",{turns:[{id:"a-turn",state:"completed",completedAt:"2026-01-01T00:00:01Z"},{id:"a-dm",state:"completed"}] as Snapshot["turns"]})};
+  return reply(route,options);
+ });
+ mocks.post.mockResolvedValue({error:{message:"Delivery uncertain"}});
+ const {client,view}=setup(true);
+ await screen.findByText("Architect recommendation");
+ fireEvent.click(await screen.findByRole("button",{name:"Metered API"}));
+ fireEvent.change(screen.getByLabelText("Mention agent"),{target:{value:"a"}});
+ fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Recall the recommendation. Do not modify files."}});
+ const send=()=>screen.getByRole("button",{name:"Send via metered API"});
+ fireEvent.click(send());
+ await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(1));
+ const body=mocks.post.mock.calls[0][1].body;
+ expect(body.text).toContain("Architect recommendation");
+ expect(body.text).not.toContain("Private reply");
+ await waitFor(()=>expect(send()).toBeEnabled());
+ fireEvent.click(send());
+ await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(2));
+ expect(mocks.post.mock.calls[1][1].body).toEqual(body);
+ view.unmount();client.clear();
+});
+
+it("attaches newer same-member API context to a native read-only group send, not the foreign member receipt",async()=>{
+ let settings={approvalMode:"accept-edits" as const, model:"native",reasoningEffort:"low"};
+ const account={authenticationState:"authenticated" as const,authMode:"chatgpt",planLabel:"team"};
+ const provider={id:"deepseek",name:"DeepSeek",enabled:true,models:[{id:"deepseek-flash",efforts:["none"]}]};
+ const r={id:"api1",projectId:"scope",memberId:"q",providerId:"deepseek",providerName:"DeepSeek",memberName:"AI QA Engineer",model:"deepseek-flash",effort:"none",status:"completed",text:"API request",response:"API continuity nonce",createdAt:"2026-12-31T00:00:00Z",inputTokens:5,outputTokens:2,estimatedMicros:0,reservedMicros:0};
+ mocks.get.mockImplementation(async(route,options)=>{
+  if(route==="/api/v1/settings/api-providers")return {data:{providers:[provider]}};
+  if(route.includes("/api-team-messages"))return {data:{receipts:[r,{...r,id:"foreign",memberId:"a",response:"Foreign nonce"}]}};
+  if(route==="/api/v1/settings/workforce")return {data:{revision:"v",members:[]}};
+  if(route==="/api/v1/sessions")return {data:{sessions:sessions.map(s=>({...s,projectId:"p"}))}};
+  if(route.endsWith("/conversation/models"))return {data:{selected:settings,models:[{id:"native",efforts:["low","high"]}]}};
+  if(options.params?.path?.sessionId==="q")return {data:snapshot("q",{settings,account})};
+  return reply(route,options);
+ });
+ mocks.patch.mockImplementation(async(_route,options)=>{settings={...settings,reasoningEffort:options.body.reasoningEffort};return {data:settings};});
+ const {client,view}=setup(true);
+ await screen.findByText("API continuity nonce");
+ fireEvent.change(screen.getByLabelText("Mention agent"),{target:{value:"q"}});
+ fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Recall the value. Do not modify files."}});
+ const send=screen.getByRole("button",{name:"Send group message to AI QA Engineer"});
+ await waitFor(()=>expect(send).toBeEnabled());
+ fireEvent.click(send);
+ await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(1));
+ const wire=mocks.post.mock.calls[0][1].body.text;
+ expect(wire).toContain("API continuity nonce");
+ expect(wire).not.toContain("Foreign nonce");
+ expect(wire).toContain('"sourceReceipt":"api1"');
+ view.unmount();client.clear();
+});

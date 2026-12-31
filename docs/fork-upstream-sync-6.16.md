@@ -73,10 +73,31 @@ review of this integration. Do not run paid provider tests by default.
   candidate is ready to publish to its isolated integration branch; promote
   the working branch only after the remaining browser/restart review gate.
 
+## Final macOS browser validation update — 2026-12-31
+
+- User-supplied `ao-m6.16-final-browser.log` records 2/2 passing browser
+  regressions: inspector toggle (5.9s) and Settings confirmation stacking
+  (3.1s); total 14.1s. No regression or additional fix indicated.
+- The mixed-exports warning is non-fatal; AO_DEV_API_TARGET was intentionally
+  unset for the renderer/mock browser checks. This is not evidence of a
+  functioning live daemon.
+- The prior exact-dependency renderer run passed 23 ProjectTeamChat tests,
+  but the separate group-chat browser navigation check was not recorded
+  in the final log. Await explicit confirmation of that UI check; do not
+  misrepresent component coverage as browser coverage.
+- The candidate `71f1be372933ef82c744ba2e3ddf0e6631e620a8` is a descendant
+  of working fork `399732c5d27e06db346d02d5a650b14bd9dc2b1c`; its tracked
+  checkout is clean. GitHub still has the previous working branch head and
+  does not have the integration commit. Publish the exact validated commit
+  from the user's worktree (no force); only promote the working branch by
+  fast-forward once the remaining check is confirmed.
+- No further broad regression or paid model runs needed for these gates.
+
 ## Revised remaining roadmap
 
 1. 6.16 — source integration and exact-dependency targeted validation passed;
-   promotion remains gated on browser checks and final fast-forward. Preserve the
+   inspector/settings browser checks passed; promotion remains gated on group
+   workspace confirmation and final fast-forward. Preserve the
    Electron patch and previous working revision.
 2. 6.17 — reuse native account/model catalog and tool capability discovery;
    keep direct API credentials as a secure, separately authorized path.

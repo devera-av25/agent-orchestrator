@@ -169,7 +169,7 @@ The roadmap below supersedes new parallel engines or duplicate tooling.
 
 ## Recommended next implementation
 
-6.16 is the immediate gate. It prevents us from spending engineering time
+See the [6.16 integration decision record](fork-upstream-sync-6.16.md) for the pinned sync, dispositions and promotion gates. 6.16 remains the immediate gate. It prevents us from spending engineering time
 adapting old native interfaces that upstream has already improved. After it,
 6.17 and 6.18 are the highest-value cycle for DeepSeek and native/API
 continuity. Keep existing functionality working while migrating one boundary

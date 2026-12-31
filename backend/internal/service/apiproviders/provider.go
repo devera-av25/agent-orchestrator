@@ -402,6 +402,10 @@ func messagesFor(st state, project string, member Identity, req Request) []chatM
 		if r.ProjectID != project || r.MemberID != member.ID || r.Status != "completed" {
 			continue
 		}
+		// Repository grants and proposals are not implicitly replayed to another API.
+		if g, _ := parseRepoGrant(r.Text); g != nil {
+			continue
+		}
 		original, _, _ := strings.Cut(r.Text, "\n\n[AO continuity context v1]\n")
 		r.Text = original
 		size := len(r.Text) + len(r.Response)
@@ -513,6 +517,11 @@ func reservationOutput(p Provider, m Model, effort string, maximum int) int {
 	return 0
 }
 func (s *Store) Run(ctx context.Context, project string, identity Identity, req Request) (Receipt, error) {
+	return s.RunWithRepository(ctx, project, identity, req, "")
+}
+
+// RunWithRepository only accepts a root supplied by the local project controller.
+func (s *Store) RunWithRepository(ctx context.Context, project string, identity Identity, req Request, root string) (Receipt, error) {
 	req.Text = strings.TrimSpace(req.Text)
 	if !req.AllowMetered || !idPattern.MatchString(req.ID) || !idPattern.MatchString(project) || identity.ID != req.MemberID || !idPattern.MatchString(identity.ID) || req.Text == "" || len(req.Text) > 8000 || len(identity.Instructions) > 4000 {
 		return Receipt{}, ErrInvalid
@@ -532,11 +541,47 @@ func (s *Store) Run(ctx context.Context, project string, identity Identity, req 
 			return r, nil
 		}
 	}
+	grant, grantErr := parseRepoGrant(req.Text)
+	if grantErr != nil {
+		mu.Unlock()
+		return Receipt{}, grantErr
+	}
+	var snapshot *repoSnapshot
+	if grant != nil {
+		snapshot, err = loadRepo(ctx, root, grant)
+		if err != nil {
+			mu.Unlock()
+			return Receipt{}, err
+		}
+	}
+	if grant != nil && grant.ReviewReceipt != "" {
+		for _, previous := range st.Receipts {
+			if previous.ProjectID == project && previous.ID == grant.ReviewReceipt && previous.MemberID != identity.ID && previous.Status == "completed" {
+				priorGrant, _ := parseRepoGrant(previous.Text)
+				if priorGrant != nil && len(previous.Response) <= 24000 {
+					snapshot.reviewID = previous.ID
+					snapshot.reviewContext = previous.Response
+				}
+				break
+			}
+		}
+		if snapshot.reviewID == "" {
+			mu.Unlock()
+			return Receipt{}, ErrInvalid
+		}
+	}
 	if len(st.Receipts) >= 1500 {
 		mu.Unlock()
 		return Receipt{}, ErrBudget
 	}
 	messages := messagesFor(st, project, identity, req)
+	if grant != nil {
+		// Do not send automatically attached native continuity or prior chat
+		// history with a repository grant. Collaboration is separately explicit.
+		task, _, _ := strings.Cut(req.Text, "\n\n[AO continuity context v1]\n")
+		_, task, _ = strings.Cut(task, "\n")
+		messages = []chatMessage{{Role: "system", Content: "You are " + identity.Name + ", role: " + identity.Role + ". Instructions: " + identity.Instructions}, {Role: "user", Content: task}}
+	}
 	var input int64 = 256
 	for _, m := range messages {
 		input += int64(len(m.Content) + 64)
@@ -555,8 +600,11 @@ func (s *Store) Run(ctx context.Context, project string, identity Identity, req 
 		if !p.Enabled || p.APIKey == "" || (req.ProviderID != "" && req.ProviderID != p.ID) {
 			continue
 		}
+		if grant != nil && (!isDeepSeek(p.Provider) || p.Protocol != OpenAIChat) {
+			continue
+		}
 		m, e, ok := selectModel(p.Provider, req)
-		if !ok {
+		if !ok || (grant != nil && m.ID != "deepseek-flash" && m.ID != "deepseek-v4-pro") {
 			continue
 		}
 		maximum, supported := requestOutput(p.Provider, m)
@@ -569,6 +617,9 @@ func (s *Store) Run(ctx context.Context, project string, identity Identity, req 
 		var cost int64
 		if bound > 0 && bound <= 10000000 {
 			cost = estimatedCost(input, int64(bound), p.Provider)
+			if grant != nil {
+				cost = estimatedCost(repoContextBytes*repoRounds, int64(bound)*repoRounds, p.Provider)
+			}
 		}
 		if p.DailyBudgetMicros > 0 {
 			used, known := usageToday(st, p.ID, day)
@@ -610,8 +661,22 @@ func (s *Store) Run(ctx context.Context, project string, identity Identity, req 
 		return Receipt{}, err
 	}
 	mu.Unlock()
-	answer, in, out, callErr := s.complete(ctx, chosen, model.ID, effort, maxOut, messages)
+	var answer string
+	var in, out int64
+	var callErr error
+	if snapshot != nil {
+		answer, in, out, callErr = s.completeRepository(ctx, chosen, model.ID, effort, maxOut, messages, snapshot)
+	} else {
+		answer, in, out, callErr = s.complete(ctx, chosen, model.ID, effort, maxOut, messages)
+	}
 	r.Status = "uncertain"
+	if snapshot != nil && in >= 0 && out >= 0 && in <= 40000000 && out <= 40000000 {
+		r.InputTokens, r.OutputTokens = in, out
+		r.EstimatedMicros = estimatedCost(in, out, chosen.Provider)
+		if r.EstimatedMicros > r.ReservedMicros {
+			r.ReservedMicros = r.EstimatedMicros
+		}
+	}
 	if callErr == nil && in >= 0 && out >= 0 && in+out > 0 && in <= 10000000 && out <= 10000000 {
 		r.Status = "completed"
 		r.Response = strings.ReplaceAll(answer, chosen.APIKey, "[redacted]")

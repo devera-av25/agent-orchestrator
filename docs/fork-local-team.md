@@ -940,3 +940,73 @@ no key, raw provider responses,
 native prompts, or raw daemon logs are exported. If interrupted abruptly before
 cleanup, the isolated fixture may retain its credential and must be treated as
 private. An unsuccessful check does not authorize extra model calls.
+
+### Milestone 6.9 — bounded API repository execution
+
+Direct DeepSeek Chat Completions API sessions can now opt into a tool loop
+without launching a native harness. Ordinary API chat remains text-only.
+Select the API mode in Group chat, select the specialist and DeepSeek provider,
+then explicitly authorize the repository paths in the first line:
+
+```text
+/repo {"mode":"read","files":["README.md"]}
+Inspect the approved file and explain the architecture.
+```
+
+To request an isolated, reviewable replacement proposal:
+
+```text
+/repo {"mode":"edit","files":["src/example.ts"]}
+Read the file and propose a minimal correction.
+```
+
+Only the selected project's committed HEAD is readable: one to four explicitly
+named tracked regular UTF-8 files, each at most 8 KiB. The path grant is
+per-message; hidden paths, common credential paths, symlinks, untracked files
+and traversal are refused. Inspect approved files yourself before sending:
+a permitted file can contain sensitive information even if its name is safe.
+Contents read by a tool are sent to the selected external API. The provider
+cannot discover other files, access the filesystem directly, execute a shell,
+run tests, apply proposals, create commits, push, or launch another agent.
+An edit is a replacement proposal in memory, not an actual worktree mutation.
+The completed receipt includes the exact Git commit, tool audit, provider call
+count and proposed contents. No raw provider reasoning is persisted. Reasoning
+is replayed only in memory for the current tool exchange when required by
+DeepSeek. Prior ordinary chat and implicit continuity are not automatically
+attached to repository execution.
+
+An independent reviewer can explicitly receive a completed repository receipt
+from a different identity in the same project (obtain the receipt ID from the
+project's GET /api/v1/projects/{project}/api-team-messages route):
+
+```text
+/repo {"mode":"read","files":["src/example.ts"],"reviewReceipt":"RECEIPT_ID"}
+Compare the proposed change against HEAD and report review findings.
+```
+
+This is a user-authorized handoff, not autonomous agent spawning. It shares the
+selected receipt's bounded response with the reviewer; no cross-project or
+same-identity review handoffs are permitted. The review is read-only. Only
+official DeepSeek Flash and V4 Pro are enabled for repository tools in this
+slice. Other API protocols stay text-only until their tool conventions are
+validated. There are at most four completions and eight tool calls per request,
+with no automatic retry or provider fallback after dispatch. A local optional
+spending budget reserves all four rounds before execution; accounts without a
+configured budget remain provider-controlled. Partial usage is retained on an
+uncertain receipt, and repeating the same request ID returns the receipt rather
+than spending again. Failed or incomplete runs do not publish proposals.
+
+Targeted consolidated acceptance (no manual model switching):
+
+```sh
+python3 scripts/fork-api-agent-acceptance.py --live --allow-live
+```
+
+Omit both flags for offline API service/controller regressions only. The live
+run uses an isolated daemon, temporary repositories, hidden API key entry
+(or DEEPSEEK_API_KEY), two agent requests (at most eight paid DeepSeek
+completions), zero native model turns, actual restart, and a redacted diagnostic
+ZIP under Downloads. No operational project is used. Live tests are withheld
+if the targeted regressions fail. Broader native automation, unrestricted
+terminal access, applying proposals and automatic mixed-provider delegation
+are not enabled by this milestone slice.

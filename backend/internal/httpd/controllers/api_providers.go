@@ -160,7 +160,7 @@ func (c *ProjectsController) apiTeamMessages(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	identity := apiproviders.Identity{ID: member.ID, Name: member.Name, Role: member.Role, Instructions: member.Instructions}
-	result, err := store.Run(r.Context(), scope, identity, req)
+	result, err := store.RunWithRepository(r.Context(), scope, identity, req, p.Path)
 	if err != nil {
 		apiProviderError(w, r, err)
 		return

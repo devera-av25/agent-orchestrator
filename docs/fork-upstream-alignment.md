@@ -169,9 +169,9 @@ The roadmap below supersedes new parallel engines or duplicate tooling.
 
 ## Recommended next implementation
 
-See the [6.16 integration decision record](fork-upstream-sync-6.16.md) for the pinned sync, dispositions and promotion gates. 6.16 remains the immediate gate. It prevents us from spending engineering time
-adapting old native interfaces that upstream has already improved. After it,
-6.17 and 6.18 are the highest-value cycle for DeepSeek and native/API
-continuity. Keep existing functionality working while migrating one boundary
+See the [6.16 integration decision record](fork-upstream-sync-6.16.md) for the
+pinned sync, dispositions and completed acceptance checks. After verification
+of the isolated integration branch publication, 6.17 and 6.18 are the
+highest-value cycle for DeepSeek and native/API continuity. Keep existing functionality working while migrating one boundary
 at a time. No further separate orchestration platform, custom terminal,
 new provider catalog, or general review engine is authorized by this roadmap.

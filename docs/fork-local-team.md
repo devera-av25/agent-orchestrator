@@ -920,7 +920,8 @@ copy the active app's secret store or modify its provider settings. It requires
 the advertised Flash/non-thinking and Pro/low capabilities; missing capabilities
 or ambiguous deliveries stop the run without retry.
 
-The live part exercises daemon APIs using synthetic nonces: Codex → dynamic
+The live part exercises daemon APIs using synthetic nonces and distinct,
+canonical UUID-based native group receipt IDs: Codex → dynamic
 DeepSeek → manually locked DeepSeek → a fresh Codex conversation of the same
 specialist. It verifies positive reported input/output counters, exact receipt
 identity, isolation from a second disposable project, and a real daemon process
@@ -934,7 +935,8 @@ The script disables the fixture API profile and clears its stored key after
 the restart comparison, including ordinary failure paths. Do not share the raw
 fixture daemon log or private data directory. A timestamped Downloads ZIP
 contains focused test logs, fixed pass/fail stages, and (when complete)
-allowlisted model/effort/token receipt metadata; no key, raw provider responses,
+allowlisted model/effort/token receipt metadata and fixed daemon error codes;
+no key, raw provider responses,
 native prompts, or raw daemon logs are exported. If interrupted abruptly before
 cleanup, the isolated fixture may retain its credential and must be treated as
 private. An unsuccessful check does not authorize extra model calls.

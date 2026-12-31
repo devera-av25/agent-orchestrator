@@ -42,8 +42,39 @@ def context_text(prompt, source, exchanges, maximum):
     return wire()
 
 
+def native_client_id(tag):
+    # Native team messages require a canonical UUID, not a free-form test tag.
+    # Keep source and destination IDs stable for the given run/stage.
+    return "ao-team-group-" + str(uuid.uuid5(uuid.NAMESPACE_URL, "ao-deepseek-acceptance:" + tag))
+
+
+def local_http_error(route, method, exc):
+    # Only fixed daemon codes may enter the export; never its message or details.
+    safe_codes = {
+        "TEAM_MESSAGE_UNAVAILABLE", "TEAM_MESSAGE_INVALID", "TEAM_MESSAGE_USER_ONLY",
+        "CHAT_CONTROLLER_NOT_READY", "CHAT_INTERFACE_TRANSITION", "CHAT_DELIVERY_FAILED",
+        "CHAT_MESSAGE_IDEMPOTENCY_CONFLICT", "CHAT_TURN_RUNNING", "SESSION_MODE_MISMATCH",
+        "SESSION_NOT_FOUND", "API_PROVIDER_LOCAL_ONLY", "API_PROVIDER_UNAVAILABLE",
+        "API_PROVIDER_INVALID", "API_PROVIDER_CONFLICT", "API_PROVIDER_FAILED",
+        "API_PROVIDER_OUTPUT_LIMIT", "API_PROVIDER_BUDGET", "API_PROVIDER_BUDGET_UNKNOWN",
+        "INTERNAL_ERROR", "SERVICE_UNAVAILABLE",
+    }
+    code = None
+    try:
+        body = json.loads(exc.read(8192))
+        candidate = body.get("code") if isinstance(body, dict) else None
+        if isinstance(candidate, str) and candidate in safe_codes:
+            code = candidate
+    except (OSError, ValueError):
+        pass
+    finally:
+        exc.close()
+    detail = f"Local API {method} {route.split('?', 1)[0]} HTTP {exc.code}"
+    return LocalAPIError(detail + (f" [{code}]" if code else ""))
+
+
 def native_exchange(request, sid, text, nonce, tag, timeout=180):
-    client_id = "ao-team-group-" + tag
+    client_id = native_client_id(tag)
     route = f"/sessions/{sid}/conversation"
     request(route + "/messages", "POST", {"text": text, "clientMessageId": client_id})
     deadline = time.monotonic() + timeout
@@ -134,7 +165,7 @@ def live(out, root):
                 with opener.open(req, timeout=120) as response:
                     return json.load(response)
             except HTTPError as exc:
-                raise LocalAPIError(f"Local API {method} {route.split('?', 1)[0]} HTTP {exc.code}") from None
+                raise local_http_error(route, method, exc) from None
 
         stage = "Codex subscription availability"
         accounts = request("/agents/accounts")["accounts"]

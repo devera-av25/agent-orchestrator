@@ -1,4 +1,6 @@
 import json
+import io
+from urllib.error import HTTPError
 import importlib.util
 from pathlib import Path
 import re
@@ -6,7 +8,7 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
-from fork_deepseek_live import MARKER, PROVIDER, api_exchange, connect_deepseek, context_text, native_exchange
+from fork_deepseek_live import MARKER, PROVIDER, api_exchange, connect_deepseek, context_text, native_exchange, native_client_id, local_http_error
 
 class DeepSeekAcceptanceTest(unittest.TestCase):
     def test_bounded_handoff(self):
@@ -40,12 +42,14 @@ class DeepSeekAcceptanceTest(unittest.TestCase):
 
     def test_native_receipt_exact_match(self):
         calls=[]
+        client_id = native_client_id("tag")
         def fake(route, method="GET", body=None):
             calls.append((route,method))
             if method=="POST":
+                self.assertEqual(body["clientMessageId"], client_id)
                 return {}
             return {"sessionId":"s","turns":[{"id":"t","state":"completed"}],
-                    "messages":[{"role":"user","clientMessageId":"ao-team-group-tag","turnId":"t","text":"prompt"},
+                    "messages":[{"role":"user","clientMessageId":client_id,"turnId":"t","text":"prompt"},
                                 {"role":"assistant","turnId":"t","text":"nonce"}]}
         self.assertEqual(native_exchange(fake,"s","prompt","nonce","tag")["turnId"],"t")
         self.assertEqual(sum(method=="POST" for _,method in calls),1)
@@ -90,3 +94,32 @@ class DeepSeekAcceptanceTest(unittest.TestCase):
                 report = next((Path(tmp) / "Downloads").glob("*/summary.txt")).read_text()
                 self.assertIn("SKIP: backend and renderer regressions", report)
                 self.assertIn("PASS: simulated live" if code == 0 else "Live checks withheld", report)
+
+    def test_native_ids_match_daemon_team_contract(self):
+        root = Path(__file__).resolve().parents[1]
+        domain = (root / "backend/internal/domain/team_member.go").read_text()
+        identity = (root / "backend/internal/teamidentity/message.go").read_text()
+        pattern = re.search(r'teamMemberIDPattern = regexp.MustCompile\(`([^`]+)`\)', domain).group(1)
+        prefix = re.search(r'const GroupPrefix = "([^"]+)"', identity).group(1)
+        self.assertIn("domain.ValidTeamMemberID(strings.TrimPrefix(id, prefix))", identity)
+        run = "60a033cf6c5d4248ab5fe631829d87a9"
+        source = native_client_id(run + "-source")
+        destination = native_client_id(run + "-destination")
+        for client_id in (source, destination):
+            self.assertTrue(client_id.startswith(prefix))
+            self.assertRegex(client_id[len(prefix):], pattern)
+        self.assertNotEqual(source, destination)
+        self.assertEqual(source, native_client_id(run + "-source"))
+        self.assertNotEqual(source, native_client_id("other-run-source"))
+        self.assertIsNone(re.fullmatch(pattern, run + "-source"))
+
+    def test_http_error_only_exports_allowlisted_code(self):
+        for code in ("TEAM_MESSAGE_UNAVAILABLE", "PRIVATE_KEY_EXAMPLE", ["invalid"], None):
+            with self.subTest(code=code):
+                body = json.dumps({"code":code,"message":"secret-token","details":{"private":"private-prompt"}})
+                error = HTTPError("http://localhost", 409, "private reason", {}, io.BytesIO(body.encode()))
+                detail = str(local_http_error("/sessions/s/conversation/messages?secret-query", "POST", error))
+                self.assertEqual(detail, "Local API POST /sessions/s/conversation/messages HTTP 409" +
+                                 (" [TEAM_MESSAGE_UNAVAILABLE]" if code == "TEAM_MESSAGE_UNAVAILABLE" else ""))
+        error = HTTPError("http://localhost", 502, "private reason", {}, io.BytesIO(b"not-json"))
+        self.assertEqual(str(local_http_error("/route", "GET", error)), "Local API GET /route HTTP 502")

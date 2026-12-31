@@ -150,9 +150,9 @@ This is the complete 219-path fork delta, mechanically classified by responsibil
 
 | Path | Change | Proposed disposition |
 |---|---|---|
-| `backend/internal/adapters/chatdriver/codexappserver/conversation.go` | modified | Reuse native chat/queue/handoff; preserve scoped group/DM and capability guards |
-| `backend/internal/adapters/chatdriver/codexappserver/driver.go` | modified | Reuse native chat/queue/handoff; preserve scoped group/DM and capability guards |
-| `backend/internal/adapters/chatdriver/codexappserver/driver_test.go` | modified | Reuse native chat/queue/handoff; preserve scoped group/DM and capability guards |
+| backend/internal/adapters/chatdriver/codexappserver/conversation.go (moved upstream to `backend/pkg/chatdriver/codexappserver/conversation.go`) | modified | Reuse native chat/queue/handoff; preserve scoped group/DM and capability guards |
+| backend/internal/adapters/chatdriver/codexappserver/driver.go (moved upstream to `backend/pkg/chatdriver/codexappserver/driver.go`) | modified | Reuse native chat/queue/handoff; preserve scoped group/DM and capability guards |
+| backend/internal/adapters/chatdriver/codexappserver/driver_test.go (moved upstream to `backend/pkg/chatdriver/codexappserver/driver_test.go`) | modified | Reuse native chat/queue/handoff; preserve scoped group/DM and capability guards |
 | `backend/internal/httpd/controllers/conversations.go` | modified | Reuse native chat/queue/handoff; preserve scoped group/DM and capability guards |
 | `backend/internal/ports/chat.go` | modified | Reuse native chat/queue/handoff; preserve scoped group/DM and capability guards |
 | `backend/internal/service/chat/batch.go` | modified | Reuse native chat/queue/handoff; preserve scoped group/DM and capability guards |
@@ -259,7 +259,7 @@ This is the complete 219-path fork delta, mechanically classified by responsibil
 | `frontend/src/renderer/components/TerminalPane.tsx` | modified | Reuse native surface and safety; retain only proven necessary fork fixes |
 | `frontend/src/renderer/components/XtermTerminal.test.tsx` | modified | Reuse native surface and safety; retain only proven necessary fork fixes |
 | `frontend/src/renderer/components/XtermTerminal.tsx` | modified | Reuse native surface and safety; retain only proven necessary fork fixes |
-| `frontend/src/renderer/components/cloud-workspace/CloudWorkspaceExplorer.test.tsx` | modified | Reuse native surface and safety; retain only proven necessary fork fixes |
+| frontend/src/renderer/components/cloud-workspace/CloudWorkspaceExplorer.test.tsx (removed upstream; historical path) | modified | Reuse native surface and safety; retain only proven necessary fork fixes |
 | `frontend/src/renderer/components/diffs/SelectionAskButton.test.tsx` | modified | Reuse native surface and safety; retain only proven necessary fork fixes |
 | `frontend/src/renderer/components/diffs/SelectionAskButton.tsx` | modified | Reuse native surface and safety; retain only proven necessary fork fixes |
 | `frontend/src/renderer/components/diffs/useCodeSelection.test.ts` | modified | Reuse native surface and safety; retain only proven necessary fork fixes |
@@ -317,4 +317,3 @@ This is the complete 219-path fork delta, mechanically classified by responsibil
 | `backend/internal/devices/service_test.go` | modified | Recheck upstream before keeping; no separate feature |
 | `backend/internal/service/dictation/service_test.go` | modified | Recheck upstream before keeping; no separate feature |
 | `frontend/src/renderer/components/HarnessUpdateNotice.test.tsx` | modified | Recheck upstream before keeping; no separate feature |
-

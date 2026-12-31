@@ -14,7 +14,7 @@ beforeEach(()=>{
 	localStorage.clear();
 	mocks.get.mockReset().mockImplementation(async (route:string)=>route==="/api/v1/settings/workforce"
 		? {data:{members:[{id:"dev",name:"AI Developer",role:"Developer"}],revision:"1"}}
-		: {data:{models:[{id:"full",label:"Full",efforts:["low","high"]}]}});
+		: route==="/api/v1/settings/api-providers" ? {data:{providers:[]}} : {data:{models:[{id:"full",label:"Full",efforts:["low","high"]}]}});
 	mocks.put.mockReset();
 	mocks.post.mockReset();
 });

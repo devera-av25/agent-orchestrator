@@ -13,11 +13,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", help="Optional existing local project for read-only API receipt checks")
     parser.add_argument("--port", type=int, default=3579)
-    parser.add_argument("--live", action="store_true", help="Run isolated DeepSeek/Codex acceptance after focused regressions")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--live", action="store_true", help="Run isolated DeepSeek/Codex acceptance after focused regressions")
+    mode.add_argument("--live-only", action="store_true", help="Run only acceptance runner regressions and isolated live checks after a prior backend/renderer pass")
     parser.add_argument("--allow-live", action="store_true", help="Authorize at most two paid DeepSeek requests and two Codex subscription turns")
     args = parser.parse_args()
-    if args.live != args.allow_live:
-        parser.error("--live and --allow-live must be used together")
+    live_requested = args.live or args.live_only
+    if live_requested != args.allow_live:
+        parser.error("--live or --live-only requires --allow-live, and vice versa")
     root = Path(__file__).resolve().parent.parent
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path.home() / "Downloads" / ("ao-api-provider-" + stamp)
@@ -33,8 +36,11 @@ def main():
                 passed = False
         results.append((name, passed))
         print(("PASS" if passed else "FAIL") + ": " + name, flush=True)
-    run("backend", root / "backend", ["go","test","./internal/service/apiproviders","./internal/httpd/controllers","./internal/httpd/apispec/specgen","-run","Test(DirectDeepSeek|ProviderDefaults|ProviderContinuity|BudgetAndUncertainNoRetry|AnthropicProtocol|APIProviderRegistry|Build_MatchesEmbedded|Workforce)"])
-    run("renderer", root / "frontend", ["npm","test","--","src/renderer/components/APIProviderSettings.test.tsx","src/renderer/components/ProjectTeamChat.test.tsx","src/renderer/lib/workforce-routing.test.ts","src/renderer/lib/execution-routing.test.ts","src/renderer/lib/team-continuity.test.ts"])
+    if not args.live_only:
+        run("backend", root / "backend", ["go","test","./internal/service/apiproviders","./internal/httpd/controllers","./internal/httpd/apispec/specgen","-run","Test(DirectDeepSeek|ProviderDefaults|ProviderContinuity|BudgetAndUncertainNoRetry|AnthropicProtocol|APIProviderRegistry|Build_MatchesEmbedded|Workforce)"])
+        run("renderer", root / "frontend", ["npm","test","--","src/renderer/components/APIProviderSettings.test.tsx","src/renderer/components/ProjectTeamChat.test.tsx","src/renderer/lib/workforce-routing.test.ts","src/renderer/lib/execution-routing.test.ts","src/renderer/lib/team-continuity.test.ts"])
+    else:
+        print("SKIP: backend and renderer regressions (--live-only)", flush=True)
     run("runner", root / "scripts", ["python3", "-m", "unittest", "fork_deepseek_live_test"])
     if args.project:
         try:
@@ -53,13 +59,15 @@ def main():
             # Do not write provider bodies, keys or project prompts into diagnostics.
             results.append(("local read-only registry and receipts",False))
             (out/"local.log").write_text(type(exc).__name__+"\n")
-    if args.live:
+    if live_requested:
         if all(passed for _,passed in results):
             from fork_deepseek_live import live
             results.extend(live(out, root))
         else:
             results.append(("Live checks withheld because regressions did not pass",False))
-    summary="\n".join(("PASS" if passed else "FAIL")+": "+name for name,passed in results)+("\nLive acceptance requested: maximum two DeepSeek requests and two Codex turns; no automatic retries.\n" if args.live else "\nNo live inference requested.\n")
+    summary="\n".join(("PASS" if passed else "FAIL")+": "+name for name,passed in results)+("\nLive acceptance requested: maximum two DeepSeek requests and two Codex turns; no automatic retries.\n" if live_requested else "\nNo live inference requested.\n")
+    if args.live_only:
+        summary = "SKIP: backend and renderer regressions (--live-only; not reverified)\n" + summary
     (out/"summary.txt").write_text(summary)
     archive=out.with_suffix(".zip")
     with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED) as z:

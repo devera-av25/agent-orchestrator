@@ -898,7 +898,18 @@ requests and two Codex subscription turns**, no retries):
 python3 scripts/fork-api-provider-acceptance.py --project slap-rush --live --allow-live
 ```
 
-The script runs the focused regressions and the read-only check of the existing
+For a targeted retry after backend and renderer regressions have already passed
+and only the acceptance runner changed, use:
+
+```sh
+python3 scripts/fork-api-provider-acceptance.py --live-only --allow-live
+```
+
+This mode re-runs runner regressions before the live fixture, explicitly reports
+backend and renderer checks as skipped, and preserves the same live request
+ceilings and secret-handling rules.
+
+In consolidated mode, the script runs the focused regressions and the optional read-only check of the existing
 project before any live calls. It then builds and starts an isolated daemon on a
 fresh loopback port in a private `~/.ao/dev/fork-acceptance/deepseek-*` fixture.
 It uses an eligible Codex device subscription, never a Codex API-key fallback,

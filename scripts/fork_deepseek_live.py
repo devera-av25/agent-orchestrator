@@ -85,6 +85,14 @@ def registry_public(registry):
     return registry
 
 
+def connect_deepseek(request, key):
+    provider = {"id": PROVIDER, "name": "DeepSeek acceptance", "baseUrl": ORIGIN, "protocol":"openai-chat",
+                "enabled": True, "models": [], "inputMicrosPerMillion": 0, "outputMicrosPerMillion": 0,
+                "dailyBudgetMicros": 0, "maxOutputTokens": 0}
+    # The daemon's settings route uses PUT for creating/updating a provider.
+    return registry_public(request("/settings/api-providers", "PUT", {"provider":provider,"apiKey":key}))
+
+
 def live(out, root):
     from fork_local_runner import IsolatedDaemon, clean_env, eligible, fixture_ready, initialize_fixture_repo, register_fixture_project, NoRedirect
     results = []
@@ -126,7 +134,7 @@ def live(out, root):
                 with opener.open(req, timeout=120) as response:
                     return json.load(response)
             except HTTPError as exc:
-                raise LocalAPIError("Local API HTTP " + str(exc.code)) from None
+                raise LocalAPIError(f"Local API {method} {route.split('?', 1)[0]} HTTP {exc.code}") from None
 
         stage = "Codex subscription availability"
         accounts = request("/agents/accounts")["accounts"]
@@ -138,11 +146,8 @@ def live(out, root):
             require(sys.stdin.isatty(), "Interactive terminal or environment key required")
             key = getpass.getpass("DeepSeek API key for isolated acceptance (hidden): ")
         require(bool(key.strip()), "DeepSeek API key missing")
-        provider = {"id": PROVIDER, "name": "DeepSeek acceptance", "baseUrl": ORIGIN, "protocol":"openai-chat",
-                    "enabled": True, "models": [], "inputMicrosPerMillion": 0, "outputMicrosPerMillion": 0,
-                    "dailyBudgetMicros": 0, "maxOutputTokens": 0}
         registered = True
-        registry = registry_public(request("/settings/api-providers", "POST", {"provider":provider,"apiKey":key}))
+        registry = connect_deepseek(request, key)
         del key
         profile_row = next(p for p in registry["providers"] if p["id"] == PROVIDER)
         require(profile_row["baseUrl"] == ORIGIN and profile_row["enabled"] and profile_row["maxOutputTokens"] == 0,
@@ -236,7 +241,9 @@ def live(out, root):
                     if any(p["id"]==PROVIDER for p in profiles):
                         cleared = daemon.request("/settings/api-providers/disable","POST",{"id":PROVIDER})
                         require(not next(p for p in cleared["providers"] if p["id"]==PROVIDER)["enabled"],"Credential cleanup failed")
-                    passed("Isolated API profile disabled; key removed")
+                        passed("Isolated API profile disabled; key removed")
+                    else:
+                        passed("Isolated API profile absent; no key stored")
                 except Exception:
                     results.append(("Isolated credential cleanup; inspect local fixture",False))
                     print("FAIL: isolated credential cleanup; inspect local fixture",flush=True)

@@ -1071,3 +1071,15 @@ and all recorded checks passing. The runner saves a redacted
 `workflow-evidence.json` before acceptance assertions, with individual check,
 review gate and receipt-link results. It omits file content, model prose, paths
 and credentials. No extra live requests are authorized.
+
+## Milestone 6.15 — upstream alignment and consolidation audit
+
+The [upstream alignment and revised roadmap](fork-upstream-alignment.md)
+supersedes future duplicate implementations. Reuse native functionality first,
+adapt an existing boundary second, and build only an evidenced missing
+capability. The [full changed-path inventory](fork-upstream-inventory.md)
+records the audited fork delta and proposed disposition; it is not a deletion
+list. This audit changes documentation only. Refresh the complete upstream
+delta in an isolated integration branch (6.16) before migrating any working
+runtime path. Preserve DeepSeek's conventional API, accepted local behavior
+and existing data.

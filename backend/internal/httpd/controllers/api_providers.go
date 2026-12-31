@@ -135,32 +135,46 @@ func (c *ProjectsController) apiTeamMessages(w http.ResponseWriter, r *http.Requ
 	if !decodeConversationBodyLimit(w, r, &req, 64<<10) {
 		return
 	}
-	var member domain.TeamMember
-	var found bool
-	if p.Config != nil {
-		member, found = p.Config.TeamMember(req.MemberID)
-	}
-	if !found {
+	resolveMember := func(id string) (domain.TeamMember, bool) {
+		if p.Config != nil {
+			if m, found := p.Config.TeamMember(id); found {
+				return m, !m.Archived
+			}
+		}
 		workforceMu.Lock()
 		roster, readErr := readWorkforce(c.DataDir)
 		workforceMu.Unlock()
 		if readErr != nil {
-			apiProviderError(w, r, apiproviders.ErrUnavailable)
-			return
+			return domain.TeamMember{}, false
 		}
 		for _, m := range roster.Members {
-			if m.ID == req.MemberID {
-				member, found = m, true
-				break
+			if m.ID == id {
+				return m, !m.Archived
 			}
 		}
+		return domain.TeamMember{}, false
 	}
-	if !found || member.Archived {
+	member, found := resolveMember(req.MemberID)
+	if !found {
 		apiProviderError(w, r, apiproviders.ErrInvalid)
 		return
 	}
 	identity := apiproviders.Identity{ID: member.ID, Name: member.Name, Role: member.Role, Instructions: member.Instructions}
-	result, err := store.RunWithRepository(r.Context(), scope, identity, req, p.Path)
+	reviewerID, err := apiproviders.RepositoryReviewer(req.Text)
+	if err != nil {
+		apiProviderError(w, r, err)
+		return
+	}
+	var reviewer apiproviders.Identity
+	if reviewerID != "" {
+		review, ok := resolveMember(reviewerID)
+		if !ok || review.ID == member.ID {
+			apiProviderError(w, r, apiproviders.ErrInvalid)
+			return
+		}
+		reviewer = apiproviders.Identity{ID: review.ID, Name: review.Name, Role: review.Role, Instructions: review.Instructions}
+	}
+	result, err := store.RunRepositoryWorkflow(r.Context(), scope, identity, reviewer, req, p.Path)
 	if err != nil {
 		apiProviderError(w, r, err)
 		return

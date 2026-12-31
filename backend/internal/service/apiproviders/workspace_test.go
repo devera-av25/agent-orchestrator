@@ -1,0 +1,189 @@
+package apiproviders
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestRepositoryWorkspaceWritesAndChecks(t *testing.T) {
+	root := repoFixture(t)
+	calls := 0
+	s := repoStore(t, func(r *http.Request) (*http.Response, error) {
+		calls++
+		switch calls {
+		case 1:
+			return toolReply("write", "write_file", `{"path":"README.md","content":"changed  \n"}`, ""), nil
+		case 2:
+			return toolReply("check", "run_check", `{"name":"git-diff-check"}`, ""), nil
+		case 3:
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			b, _ := json.Marshal(body)
+			if !strings.Contains(string(b), "git-diff-check: failed") {
+				t.Fatal("no real failing check", string(b))
+			}
+			return finalReply(), nil
+		}
+		t.Fatal("too many calls")
+		return nil, ErrProvider
+	})
+	req := repoReq("workspace", "dev", "execute")
+	req.Text = strings.Replace(req.Text, `"files"`, `"checks":["git-diff-check"],"files"`, 1)
+	r, e := s.RunWithRepository(context.Background(), "project", Identity{ID: "dev"}, req, root)
+	if e != nil || r.Status != "completed" {
+		t.Fatal(r, e)
+	}
+	a, e := receiptAudit(r)
+	if e != nil || a.Workspace == "" || a.Checks["git-diff-check"] != "failed" {
+		t.Fatal(a, e)
+	}
+	b, e := os.ReadFile(filepath.Join(s.dir, a.Workspace, "README.md"))
+	if e != nil || string(b) != "changed  \n" {
+		t.Fatal(string(b), e)
+	}
+	b, e = os.ReadFile(filepath.Join(root, "README.md"))
+	if e != nil || string(b) != "fixture-value\n" {
+		t.Fatal("original modified")
+	}
+	old, e := New(s.dir).RunWithRepository(context.Background(), "project", Identity{ID: "dev"}, req, "")
+	if e != nil || old != r || calls != 3 {
+		t.Fatal("retry duplicated paid work", e)
+	}
+}
+
+func TestRepositoryWorkflowCorrectionAndIndependentAPIReview(t *testing.T) {
+	root := repoFixture(t)
+	calls := 0
+	s := repoStore(t, func(r *http.Request) (*http.Response, error) {
+		calls++
+		switch calls {
+		case 1:
+			return toolReply("write", "write_file", `{"path":"README.md","content":"wrong  \n"}`, ""), nil
+		case 2:
+			return finalReply(), nil
+		case 3, 6:
+			if r.URL.Host != "review.example.invalid" {
+				t.Fatal("review routed to wrong provider")
+			}
+			var b map[string]any
+			json.NewDecoder(r.Body).Decode(&b)
+			raw, _ := json.Marshal(b)
+			if b["tools"] != nil || !strings.Contains(string(raw), "explicitly shared same-project receipt") {
+				t.Fatal("review gained tools or lacked context")
+			}
+			verdict := "AO_REVIEW: CHANGES"
+			if calls == 6 {
+				verdict = "AO_REVIEW: PASS"
+				if !strings.Contains(string(raw), "corrected") {
+					t.Fatal("correction absent")
+				}
+			}
+			return mockResponse(`{"choices":[{"message":{"content":"` + verdict + `"}}],"usage":{"prompt_tokens":12,"completion_tokens":5}}`), nil
+		case 4:
+			return toolReply("fix", "write_file", `{"path":"README.md","content":"corrected\n"}`, ""), nil
+		case 5:
+			return finalReply(), nil
+		}
+		t.Fatal("unexpected provider round")
+		return nil, ErrProvider
+	})
+	// Use a distinct explicitly selected OpenAI-compatible reviewer account.
+	if _, e := s.Save(context.Background(), SaveRequest{Provider: Provider{ID: "review", Name: "Reviewer", BaseURL: "https://review.example.invalid", Protocol: OpenAIChat, Enabled: true}, APIKey: "review-key"}); e != nil {
+		t.Fatal(e)
+	}
+	req := repoReq("workflow", "dev", "execute")
+	req.Text = strings.Replace(req.Text, `"files"`, `"checks":["git-diff-check"],"reviewerId":"qa","reviewerProvider":"review","files"`, 1)
+	dev, qa := Identity{ID: "dev"}, Identity{ID: "qa"}
+	result, e := s.RunRepositoryWorkflow(context.Background(), "project", dev, qa, req, root)
+	if e != nil || result.Status != "completed" || !strings.HasPrefix(result.Response, "AO_REVIEW: PASS") || calls != 6 {
+		t.Fatal(result, e, calls)
+	}
+	history, e := s.History("project")
+	if e != nil || len(history.Receipts) != 4 {
+		t.Fatal(history, e)
+	}
+	first, _ := receiptAudit(history.Receipts[0])
+	correction, _ := receiptAudit(history.Receipts[2])
+	reviewAudit, _ := receiptAudit(history.Receipts[1])
+	finalAudit, _ := receiptAudit(history.Receipts[3])
+	if reviewAudit.ReviewGate != "changes" || finalAudit.ReviewGate != "approved" {
+		t.Fatal(reviewAudit, finalAudit)
+	}
+	if first.Checks["git-diff-check"] != "failed" || correction.Checks["git-diff-check"] != "passed" || correction.BaseReceipt != history.Receipts[0].ID {
+		t.Fatal(first, correction)
+	}
+	b, _ := os.ReadFile(filepath.Join(s.dir, correction.Workspace, "README.md"))
+	if string(b) != "corrected\n" {
+		t.Fatal(string(b))
+	}
+	again, e := s.RunRepositoryWorkflow(context.Background(), "project", dev, qa, req, root)
+	if e != nil || again != result || calls != 6 {
+		t.Fatal("workflow retry duplicated turns", e, calls)
+	}
+	if _, e = s.RunRepositoryWorkflow(context.Background(), "other", dev, dev, req, root); e == nil || calls != 6 {
+		t.Fatal("self review permitted")
+	}
+}
+
+func TestRepositoryWorkspaceDeniedCheckAndUncertainCleanup(t *testing.T) {
+	root := repoFixture(t)
+	calls := 0
+	s := repoStore(t, func(r *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return toolReply("bad", "run_check", `{"name":"shell","command":"echo unsafe"}`, ""), nil
+		}
+		if calls == 2 {
+			return toolReply("write", "write_file", `{"path":"README.md","content":"uncertain\n"}`, ""), nil
+		}
+		return nil, ErrProvider
+	})
+	req := repoReq("uncertain", "dev", "execute")
+	r, e := s.RunWithRepository(context.Background(), "project", Identity{ID: "dev"}, req, root)
+	if e != nil || r.Status != "uncertain" {
+		t.Fatal(r, e)
+	}
+	entries, e := os.ReadDir(filepath.Join(s.dir, "api-worktrees", "project"))
+	if e != nil || len(entries) != 0 {
+		t.Fatal("uncertain workspace retained", entries, e)
+	}
+}
+
+func TestRepositorySandboxPython(t *testing.T) {
+	dir := t.TempDir()
+	if e := os.WriteFile(filepath.Join(dir, "test_fixture.py"), []byte("import unittest\nclass Case(unittest.TestCase):\n def test_value(self): self.assertEqual(1,1)\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	verdict := sandboxPython(context.Background(), dir)
+	if verdict == "blocked" {
+		t.Skip("OS sandbox unavailable (no unsandboxed fallback)")
+	}
+	if verdict != "passed" {
+		t.Fatal(verdict)
+	}
+	if e := os.WriteFile(filepath.Join(dir, "test_fixture.py"), []byte("import unittest\nclass Case(unittest.TestCase):\n def test_value(self): self.assertEqual(1,2)\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if verdict = sandboxPython(context.Background(), dir); verdict != "failed" {
+		t.Fatal(verdict)
+	}
+}
+
+func TestRepositoryReviewGateCannotOverrideChecks(t *testing.T) {
+	for _, tc := range []struct{ verdict, check, want string }{
+		{"AO_REVIEW: PASS", "failed", "changes"},
+		{"AO_REVIEW: PASS", "blocked", "unverified"},
+		{"AO_REVIEW: PASS", "passed", "approved"},
+		{"AO_REVIEW: CHANGES", "passed", "changes"},
+		{"Unclear", "passed", "unverified"},
+	} {
+		if got := reviewGate(tc.verdict, workspaceAudit{Mode: "execute", Checks: map[string]string{"git-diff-check": tc.check}}); got != tc.want {
+			t.Fatal(tc, got)
+		}
+	}
+}

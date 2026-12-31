@@ -1,3 +1,4 @@
+import { apiRepositoryRequest, splitRepositoryResponse, repositoryLabels, type RepositoryOptions, type RepositoryMode } from "../lib/api-repository";
 import { useEffect, useRef, useState } from "react";
 import { useUiStore } from "../stores/ui-store";
 import { ChatLinkProvider, ChatMarkdown } from "./chat/ChatMarkdown";
@@ -34,6 +35,7 @@ const DIRECT = "ao-team-dm-";
 type Composer = {
 	group: boolean;
  apiMode?: boolean;
+ repo?: RepositoryOptions;
  apiProvider?: string;
  apiModel?: string;
  apiEffort?: string;
@@ -62,6 +64,7 @@ export function teamChatMessages(snapshot: Snapshot, group: boolean): Message[] 
 
 export function ProjectTeamChat({ project, workspace = false }: { project: Project; workspace?: boolean }) {
 	const { t } = useTranslation();
+ const repoLabel = (key: string) => t(key, {defaultValue:repositoryLabels[key]});
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const [routing, setRouting] = useState(false);
@@ -260,18 +263,20 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	const mention = group ? draft.match(/(?:^|\s)@([^@\n]*)$/) : null;
 	const mentionOptions = mention ? candidates.filter(c => c.member.name.toLowerCase().startsWith(mention[1].toLowerCase())) : [];
 	const apiMember=selected?.teamMemberId??dormant?.id;
+ const repoOptions = composer.repo ?? {};
+ const repositoryWire = apiRepositoryRequest(draft, repoOptions);
  const sendAPI=async()=>{
-  if(pending||!apiMode||!apiMember||!draft.trim()||!apiProviders.length||mentionOptions.length)return;
+  if(pending||!apiMode||!apiMember||!repositoryWire||repoOptions.reviewer===apiMember||!draft.trim()||!apiProviders.length||mentionOptions.length)return;
   const text=draft.trim();
-  const signature=JSON.stringify([apiMember,composer.apiProvider??"",composer.apiModel??"",composer.apiEffort??"",text]);
+  const signature=JSON.stringify([apiMember,composer.apiProvider??"",composer.apiModel??"",composer.apiEffort??"",repositoryWire]);
   const current=useTeamChatComposers.getState().projects.get(project.id);
   if(!current || current.pending || current.draft!==draft || !current.apiMode || !current.group) return;
   const retry=current.apiReceipt?.signature===signature?current.apiReceipt:undefined;
   const id=retry?.id??crypto.randomUUID();
-  let wireText=retry?.wireText??text;
+  let wireText=retry?.wireText??repositoryWire;
   update({pending:true,notice:""});
   try{
-   if(!retry && handoffRequested(text)){
+   if(!retry && (!repoOptions.mode||repoOptions.mode==="chat") && handoffRequested(text)){
     const scoped=recent.filter(s=>localTeamSession(s,project.id,apiMember));
     const refreshed=new Map(await Promise.all(scoped.map(async s=>[s.id,await historyQuery(s.id).queryFn()] as const)));
     const source=latestContinuitySource(scoped,refreshed,project.id,apiMember,true);
@@ -285,7 +290,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
    update({apiReceipt:{id,signature,wireText}});
    const {data,error}=await apiClient.POST("/api/v1/projects/{id}/api-team-messages",{params:{path:{id:project.id}},body:{id,memberId:apiMember,providerId:composer.apiProvider??"",model:composer.apiModel??"",effort:composer.apiEffort??"",text:wireText,allowMetered:true}});
    if(error||!data) throw new Error(apiErrorMessage(error,t("team.apiSendFailed")));
-   update({draft:"",apiReceipt:undefined,notice:data.status==="completed"?"":t("team.apiUncertain"),forwarding:false});
+   update({draft:"",apiReceipt:undefined,repo:undefined,notice:data.status==="completed"?"":t("team.apiUncertain"),forwarding:false});
   }catch(error){update({notice:apiErrorMessage(error,t("team.apiSendFailed"))});}
   finally{update({pending:false});void apiHistory.refetch();}
  };
@@ -489,7 +494,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 		<label className="text-sm"><span className={workspace ? "sr-only" : undefined}>{t("team.message")}</span><Textarea rows={workspace ? 2 : undefined} className={workspace ? "max-h-40" : undefined} placeholder={workspace ? t("team.mentionHelp") : undefined} value={draft} maxLength={4000} disabled={pending} onChange={(event) => update({ draft: event.target.value, notice: "" })} /></label>
 	</>;
 	const sendLabel = (selected || dormant) ? t(snapshot?.controller==="busy" ? "team.queueTo" : group ? "team.sendGroupTo" : "team.sendDirectTo", { name: selected ? memberName(selected) : dormant?.name }) : t("team.send");
-	const sendButton = apiMode ? <Button type="button" disabled={pending||!apiMember||!draft.trim()||!apiProviders.length||Boolean(composer.apiProvider&&!apiProvider)||mentionOptions.length>0} onClick={()=>void sendAPI()}>{t("team.apiSend")}</Button> : collaboration
+	const sendButton = apiMode ? <Button type="button" disabled={pending||!apiMember||!repositoryWire||repoOptions.reviewer===apiMember||!draft.trim()||!apiProviders.length||Boolean(composer.apiProvider&&!apiProvider)||mentionOptions.length>0} onClick={()=>void sendAPI()}>{t("team.apiSend")}</Button> : collaboration
 		? <Button type="button" disabled={pending || list.isLoading || list.isError || Boolean(workforce.isError)} onClick={()=>update({planDraft:draft.trim()})}>{t("team.collaborationReview")}</Button>
 		: <Button type="button" aria-label={sendLabel} disabled={Boolean(blocker) || mentionOptions.length > 0} onClick={() => void send()}>{workspace && snapshot?.controller!=="busy" ? t("team.send") : sendLabel}</Button>;
 
@@ -527,11 +532,12 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 				{workspace ? <ChatLinkProvider sessionId={session.id} onFileOpen={(path, line) => { useUiStore.getState().requestWorkspaceFileOpen(session.id, path, undefined, undefined, line); openChat(session.id); }}>
 					<ChatMarkdown text={message.role === "user" ? originalTeamText(message.text) : message.text} inertImages linkPreviews={false} />
 				</ChatLinkProvider> : <p className="whitespace-pre-wrap break-words text-sm">{message.role === "user" ? originalTeamText(message.text) : message.text}</p>}
-			</div>})), ...apiRows.map(r=>({at:r.createdAt,node:<div key={"api:"+r.id} className="space-y-2 break-words text-sm">
-    <p className="text-xs text-muted-foreground">{t("team.you")} → @{r.memberName} · {new Date(r.createdAt).toLocaleString()}</p><p className="whitespace-pre-wrap">{originalTeamText(r.text)}</p>{r.text!==originalTeamText(r.text)?<span className="text-xs text-muted-foreground">{t("team.handoffContext")}</span>:null}
+			</div>})), ...apiRows.map(r=>{const result=splitRepositoryResponse(r.response??"");return {at:r.createdAt,node:<div key={"api:"+r.id} className="space-y-2 break-words text-sm">
+    <p className="text-xs text-muted-foreground">{t("team.you")} → @{r.memberName} · {new Date(r.createdAt).toLocaleString()}</p><p className="whitespace-pre-wrap">{r.text.startsWith("/repo ")?r.text.slice(r.text.indexOf("\n")+1):originalTeamText(r.text)}</p>{r.text!==originalTeamText(r.text)?<span className="text-xs text-muted-foreground">{t("team.handoffContext")}</span>:null}
     <p className="text-xs text-muted-foreground">{r.memberName} · {r.providerName} · {r.model} {r.effort} · API · {r.inputTokens+r.outputTokens} {t("team.apiTokens")} · {(r.status==="completed"?r.estimatedMicros:r.reservedMicros)>0 ? "$"+((r.status==="completed"?r.estimatedMicros:r.reservedMicros)/1000000).toFixed(6)+" "+t("team.apiEstimate") : t("team.apiUnknownCost")}</p>
-    <p className="whitespace-pre-wrap">{r.status==="completed"?r.response:t("team.apiUncertain")}</p>
-   </div>}))].sort((a,b)=>a.at.localeCompare(b.at)).map(entry=>entry.node)}
+    <p className="whitespace-pre-wrap">{r.status==="completed"?result.text:t("team.apiUncertain")}</p>
+    {result.audit?<details className="text-xs text-muted-foreground"><summary>{repoLabel("team.apiRepoAudit")} {result.gate??""}</summary><p className="break-all">{r.id}</p><pre className="whitespace-pre-wrap break-all">{result.audit}</pre></details>:null}
+   </div>}})].sort((a,b)=>a.at.localeCompare(b.at)).map(entry=>entry.node)}
    {rows.length === 0 && apiRows.length === 0 && workspace ? <p className="text-sm text-muted-foreground">{t("team.chatNoMessages")}</p> : null}
 		</div>
 		{!panel && (sessions.length > 32 || pages.some((page) => page.data?.hasMoreBefore)) ? <p className="text-sm text-muted-foreground">{t("team.recentOnly")}</p> : null}
@@ -550,11 +556,23 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
     {workspace && group && (apiMode || apiProviders.length>0)?<Button size="sm" variant={apiMode?"secondary":"quiet"} aria-pressed={apiMode} disabled={pending} onClick={()=>update({apiMode:!apiMode,notice:"",forwarding:false})}>{t("team.apiMode")}</Button>:null}
     {apiMode?<div className="space-y-1 text-xs">
       {apiHistory.isError||apiRegistry.isError?<p role="alert">{t("team.apiSaveFailed")}</p>:null}
-      <p className="text-muted-foreground">{t("team.apiSendHelp")}</p>
+      <p className="text-muted-foreground">{repoOptions.mode&&repoOptions.mode!=="chat"?repoLabel("team.apiRepoHelp"):t("team.apiSendHelp")}</p>
       <div className="flex flex-wrap gap-1">
         <select aria-label={t("team.apiProviders")} className="rounded-md border bg-background p-1" value={composer.apiProvider??""} disabled={pending} onChange={e=>update({apiProvider:e.target.value,apiModel:"",apiEffort:""})}><option value="">{t("team.apiAuto")}</option>{apiProviders.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
         {apiProvider?<select aria-label={t("team.apiModel")} className="rounded-md border bg-background p-1" disabled={pending} value={composer.apiModel??""} onChange={e=>update({apiModel:e.target.value,apiEffort:""})}><option value="">{t("team.apiDynamicModel")}</option>{apiModels.map(m=><option key={m.id} value={m.id}>{m.id}</option>)}</select>:null}
         {apiEfforts.length?<select aria-label={t("team.apiEffort")} className="rounded-md border bg-background p-1" disabled={pending} value={composer.apiEffort??""} onChange={e=>update({apiEffort:e.target.value})}><option value="">{t("team.apiDynamicEffort")}</option>{apiEfforts.map(e=><option key={e} value={e}>{e}</option>)}</select>:null}
+        <Popover>
+          <PopoverTrigger asChild><Button type="button" size="sm" variant={repoOptions.mode&&repoOptions.mode!=="chat"?"secondary":"quiet"} disabled={pending}>{repoLabel("team.apiRepoAccess")} · {repoLabel(`team.apiRepo.${repoOptions.mode??"chat"}`)}</Button></PopoverTrigger>
+          <PopoverContent side="top" align="end" className="w-80 max-w-[90vw] space-y-2 max-h-[60vh] overflow-y-auto">
+            <label className="block text-xs">{repoLabel("team.apiRepoAccess")}<select className="block w-full rounded-md border bg-background p-1" value={repoOptions.mode??"chat"} onChange={e=>update({repo:{mode:e.target.value as RepositoryMode}})}>{(["chat","read","edit","execute"] as const).map(mode=><option key={mode} value={mode}>{repoLabel(`team.apiRepo.${mode}`)}</option>)}</select></label>
+            {repoOptions.mode&&repoOptions.mode!=="chat"?<><label className="block text-xs">{repoLabel("team.apiRepoPaths")}<Textarea rows={3} value={repoOptions.paths??""} onChange={e=>update({repo:{...repoOptions,paths:e.target.value}})} /></label><p className="text-xs text-muted-foreground">{repoLabel("team.apiRepoHelp")}</p></>:null}
+            {repoOptions.mode==="execute"?<>
+              <label className="flex gap-2 text-xs"><input type="checkbox" checked={Boolean(repoOptions.python)} onChange={e=>update({repo:{...repoOptions,python:e.target.checked}})}/>{repoLabel("team.apiRepoPython")}</label>
+              <label className="block text-xs">{repoLabel("team.apiRepoReviewer")}<select className="block w-full rounded-md border bg-background p-1" value={repoOptions.reviewer??""} onChange={e=>update({repo:{...repoOptions,reviewer:e.target.value,reviewerProvider:""}})}><option value="">{repoLabel("team.apiRepoNoReview")}</option>{candidates.filter(c=>c.member.id!==apiMember).map(c=><option key={c.member.id} value={c.member.id}>{c.member.name}</option>)}</select></label>
+              {repoOptions.reviewer?<label className="block text-xs">{repoLabel("team.apiRepoReviewProvider")}<select className="block w-full rounded-md border bg-background p-1" value={repoOptions.reviewerProvider??""} onChange={e=>update({repo:{...repoOptions,reviewerProvider:e.target.value}})}><option value="">{repoLabel("team.apiRepoSameProvider")}</option>{apiProviders.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>:null}
+            </>:null}
+          </PopoverContent>
+        </Popover>
       </div>
     </div>:null}
     <div className="flex flex-wrap items-center gap-2">

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Milestone 6.9 targeted offline regression and opt-in isolated DeepSeek tool execution."""
+"""Targeted API-agent regression and opt-in isolated DeepSeek workflow acceptance."""
 import argparse
 import datetime
 import getpass
@@ -16,7 +16,7 @@ from urllib.request import Request, ProxyHandler, build_opener
 from fork_deepseek_live import connect_deepseek, PROVIDER, require, local_http_error, ValidationFailure, LocalAPIError
 from fork_local_runner import IsolatedDaemon, clean_env, initialize_fixture_repo, register_fixture_project, NoRedirect
 
-def live(root, out, results):
+def live(root, out, results, workflow=False):
     stage = "build isolated daemon"
     attempts = 0
     with tempfile.TemporaryDirectory(prefix="ao-api-agent-") as directory:
@@ -43,7 +43,7 @@ def live(root, out, results):
                               data=json.dumps(body).encode() if body is not None else None,
                               headers={"Content-Type":"application/json"})
                 try:
-                    with opener.open(req, timeout=400) as response:
+                    with opener.open(req, timeout=1500 if workflow else 400) as response:
                         return json.load(response)
                 except HTTPError as exc:
                     raise local_http_error(route, method, exc) from None
@@ -82,37 +82,67 @@ def live(root, out, results):
                 _, sep, tail=receipt["response"].rpartition(marker)
                 require(bool(sep) and tail.endswith("\n```"),"Missing repository audit")
                 value=json.loads(tail[:-4])
-                require(1<=value["rounds"]<=4 and len(value["tools"])<=8,"Tool ceiling violated")
+                require(1<=value["rounds"]<=4 and len(value.get("tools") or [])<=8,"Tool ceiling violated")
                 return value
-            stage = "live read and edit proposal"
-            a=exchange(members[0],{"mode":"edit","files":["fixture.txt"]},
-                       "Use read_file to obtain the exact value. Then use propose_file to append a line VERIFIED without deleting the original. Finish after the tool succeeds.")
-            ar=audit(a)
-            require("read_file fixture.txt" in ar["tools"] and "propose_file fixture.txt" in ar["tools"],"Required tools missing")
-            require(ar["proposals"].get("fixture.txt")==nonce+"\nVERIFIED\n","Proposal mismatch")
-            passed("DeepSeek autonomous read and isolated edit proposal")
-            stage = "explicit same-project independent review"
-            b=exchange(members[1],{"mode":"read","files":["fixture.txt"],"reviewReceipt":a["id"]},
-                       "Use read_file to compare the committed value with the explicitly shared proposal. Report the exact original value and whether VERIFIED was proposed. Do not propose edits.")
-            br=audit(b)
-            require(br.get("reviewReceipt")==a["id"] and "read_file fixture.txt" in br["tools"] and not br["proposals"] and nonce in b["response"],"Review evidence mismatch")
-            passed("Permission-controlled cross-agent review")
-            stage = "repository and project isolation"
-            require((repo/"fixture.txt").read_text()==nonce+"\n","Repository changed")
-            status=subprocess.check_output(["git","status","--porcelain"],cwd=repo,env=daemon.env)
-            require(not status,"Working tree changed")
-            before=request(route)["receipts"]
-            require(before==[a,b] and request(other_route)["receipts"]==[],"Receipt isolation or uniqueness failed")
-            passed("Project isolation, unchanged Git worktree and unique receipts")
+            if workflow:
+                stage = "live isolated implementation, review, correction and retest"
+                body={"id":uuid.uuid4().hex,"memberId":members[0]["id"],"providerId":PROVIDER,
+                      "model":"deepseek-flash","effort":"none","allowMetered":True,
+                      "text":"/repo "+json.dumps({"mode":"execute","files":["fixture.txt"],"checks":["git-diff-check"],
+                      "reviewerId":members[1]["id"],"reviewerModel":"deepseek-flash","reviewerEffort":"none"})+"\n"+
+                      "Disposable acceptance fixture: use read_file then write_file. Preserve the original line. On initial implementation deliberately append VERIFIED followed by exactly two spaces and a newline to exercise failing git diff --check. On a correction stage remove the two trailing spaces, preserving the VERIFIED line and original line. Finish after writing. Reviewer should flag actual failing checks and approve only the corrected content."}
+                final=request(route,"POST",body)
+                before=request(route)["receipts"]
+                require(len(before)==4 and final==before[-1],"Expected four completed workflow stages")
+                audits=[audit(r) for r in before]
+                require([r["memberId"] for r in before]==[members[0]["id"],members[1]["id"],members[0]["id"],members[1]["id"]],"Unexpected participant order")
+                require(audits[0]["checks"]["git-diff-check"]=="failed" and audits[2]["checks"]["git-diff-check"]=="passed","Actual check verdicts not failed then passed")
+                require(audits[1].get("reviewReceipt")==before[0]["id"] and audits[1].get("reviewGate")=="changes" and audits[2].get("baseReceipt")==before[0]["id"] and audits[3].get("reviewReceipt")==before[2]["id"] and audits[3].get("reviewGate")=="approved","Independent review and correction evidence mismatch")
+                def verify_workspaces():
+                    for i, content in [(0,nonce+"\nVERIFIED  \n"),(2,nonce+"\nVERIFIED\n")]:
+                        workspace=(daemon.data/audits[i]["workspace"]).resolve()
+                        require(workspace.is_relative_to((daemon.data/"api-worktrees").resolve()),"Unsafe workspace path")
+                        require((workspace/"fixture.txt").read_text()==content,"Isolated workspace content mismatch")
+                    require((repo/"fixture.txt").read_text()==nonce+"\n" and not subprocess.check_output(["git","status","--porcelain"],cwd=repo,env=daemon.env),"Original repository changed")
+                verify_workspaces()
+                passed("Actual isolated writes, failed check, independent review, correction and passing check")
+                require(request(other_route)["receipts"]==[],"Cross-project receipt leakage")
+                passed("Project and source Git isolation")
+            else:
+                stage = "live read and edit proposal"
+                a=exchange(members[0],{"mode":"edit","files":["fixture.txt"]},
+                           "Use read_file to obtain the exact value. Then use propose_file to append a line VERIFIED without deleting the original. Finish after the tool succeeds.")
+                ar=audit(a)
+                require("read_file fixture.txt" in ar["tools"] and "propose_file fixture.txt" in ar["tools"],"Required tools missing")
+                require(ar["proposals"].get("fixture.txt")==nonce+"\nVERIFIED\n","Proposal mismatch")
+                passed("DeepSeek autonomous read and isolated edit proposal")
+                stage = "explicit same-project independent review"
+                b=exchange(members[1],{"mode":"read","files":["fixture.txt"],"reviewReceipt":a["id"]},
+                           "Use read_file to compare the committed value with the explicitly shared proposal. Report the exact original value and whether VERIFIED was proposed. Do not propose edits.")
+                br=audit(b)
+                require(br.get("reviewReceipt")==a["id"] and "read_file fixture.txt" in br["tools"] and not br["proposals"] and nonce in b["response"],"Review evidence mismatch")
+                passed("Permission-controlled cross-agent review")
+                stage = "repository and project isolation"
+                require((repo/"fixture.txt").read_text()==nonce+"\n","Repository changed")
+                status=subprocess.check_output(["git","status","--porcelain"],cwd=repo,env=daemon.env)
+                require(not status,"Working tree changed")
+                before=request(route)["receipts"]
+                require(before==[a,b] and request(other_route)["receipts"]==[],"Receipt isolation or uniqueness failed")
+                passed("Project isolation, unchanged Git worktree and unique receipts")
+                audits=[ar,br]
             stage = "actual restart"
             pid=daemon.process.pid
             daemon.stop()
             daemon.start()
             require(daemon.process.pid!=pid and request(route)["receipts"]==before and request(other_route)["receipts"]==[],"Restart persistence mismatch")
+            if workflow:
+                verify_workspaces()
+                require(request(route,"POST",body)==final and request(route)["receipts"]==before,"Idempotent replay after restart failed")
+                passed("Restart preserves isolated workspace and workflow replay adds no receipts")
             passed("Restart preserves proposals, audit and usage")
-            (out/"live-evidence.json").write_text(json.dumps({"requests":attempts,"maximumProviderCalls":8,
+            (out/"live-evidence.json").write_text(json.dumps({"requests":attempts,"maximumProviderCalls":16 if workflow else 8,
                 "receipts":[{k:r[k] for k in ("id","status","model","effort","inputTokens","outputTokens")} for r in before],
-                "rounds":[ar["rounds"],br["rounds"]]},indent=2)+"\n")
+                "rounds":[a["rounds"] for a in audits]},indent=2)+"\n")
         except (Exception,KeyboardInterrupt) as exc:
             detail=str(exc) if isinstance(exc,(ValidationFailure,LocalAPIError)) else type(exc).__name__
             results.append((stage+" ("+detail+")",False))
@@ -130,12 +160,13 @@ def live(root, out, results):
                     except Exception:
                         results.append(("Isolated credential cleanup",False))
                 daemon.stop()
-            (out/"live-attempts.json").write_text(json.dumps({"agentRequests":attempts,"maximumProviderCalls":8})+"\n")
+            (out/"live-attempts.json").write_text(json.dumps({"agentRequests":attempts,"maximumProviderCalls":16 if workflow else 8})+"\n")
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live",action="store_true")
-    parser.add_argument("--allow-live",action="store_true",help="Explicitly authorize up to eight paid DeepSeek completions (two agent runs), zero native turns")
+    parser.add_argument("--allow-live",action="store_true",help="Explicitly authorize up to 16 paid DeepSeek completions in workflow mode; zero native turns")
+    parser.add_argument("--workflow",action="store_true",help="Test isolated implementation, review, correction, retest and restart instead of legacy proposals")
     args=parser.parse_args()
     if args.live != args.allow_live: parser.error("--live and --allow-live must be supplied together")
     root=Path(__file__).resolve().parent.parent
@@ -151,10 +182,18 @@ def main():
         except (OSError,subprocess.TimeoutExpired) as exc:
             print(type(exc).__name__,file=log)
             results.append(("Targeted API service and controller regression",False))
+    with (out/"renderer.log").open("w") as log:
+        try:
+            run=subprocess.run(["npm","test","--","src/renderer/lib/api-repository.test.ts"],cwd=root/"frontend",env=clean_env(),stdout=log,stderr=subprocess.STDOUT,timeout=180)
+            results.append(("Targeted repository composer regression",run.returncode==0))
+        except (OSError,subprocess.TimeoutExpired) as exc:
+            print(type(exc).__name__,file=log)
+            results.append(("Targeted repository composer regression",False))
     if args.live:
-        if all(ok for _,ok in results): live(root,out,results)
+        if all(ok for _,ok in results): live(root,out,results,args.workflow)
         else: results.append(("Live acceptance withheld after regression failure",False))
     summary="\n".join(("PASS" if ok else "FAIL")+": "+label for label,ok in results)+"\n"
+    if "SKIP: TestRepositorySandboxPython" in (out/"backend.log").read_text(): summary+="SKIP: OS sandbox Python check unavailable; no unsandboxed fallback.\n"
     if not args.live: summary+="SKIP: paid live acceptance not authorized (zero model turns).\n"
     (out/"summary.txt").write_text(summary)
     archive=out.with_suffix(".zip")

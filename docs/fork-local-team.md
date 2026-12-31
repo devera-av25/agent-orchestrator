@@ -1010,3 +1010,46 @@ ZIP under Downloads. No operational project is used. Live tests are withheld
 if the targeted regressions fail. Broader native automation, unrestricted
 terminal access, applying proposals and automatic mixed-provider delegation
 are not enabled by this milestone slice.
+
+### Milestones 6.10–6.14: bounded API repository execution and review
+
+The group-chat API mode now provides an opt-in **Repository access** control.
+Chat is the default; read and proposal modes do not write files. Isolated
+execution materializes only 1–4 explicitly approved, regular tracked HEAD files
+(up to 8 KiB each) in a private standalone Git workspace under the daemon data
+directory, not a complete working checkout. The real repository and its Git
+metadata are never changed. Completed receipts include the relative workspace
+path, changed content, actual check status and review/base receipt references.
+
+Git diff whitespace checking runs on the isolated copy. Optional Python
+unittest discovery is restricted to a read-only OS sandbox and a fixed command;
+no arbitrary terminal commands, network, installation, Git push or automatic
+merge. Unsupported or failed sandbox setup is blocked, not silently bypassed.
+A model's review verdict cannot override an actual failed or blocked check.
+These checks are narrow acceptance evidence, not a full project test suite.
+
+An explicitly selected independent workforce reviewer can use the same
+DeepSeek account or a different configured compatible API provider. Non-DeepSeek
+reviewers receive bounded receipt evidence, not tools. At most four stages
+(implementation, review, one correction, final review), four provider rounds per
+stage, no automatic retry. Each stage applies existing account budget controls;
+the workflow is not a prepaid atomic budget reservation. No native/API automatic
+mixed workflow or general-purpose shell is enabled by this feature. Existing
+native workflows remain separate. The final review is not a merge approval.
+
+From the fork root, with the normal Go and frontend dependencies installed:
+
+```sh
+python3 scripts/fork-api-agent-acceptance.py --workflow
+python3 scripts/fork-api-agent-acceptance.py --workflow --live --allow-live
+```
+
+The first command is credential-free and runs targeted backend/controller and
+repository composer checks. The second adds the explicitly authorized isolated
+live DeepSeek workflow (maximum 16 completions, no native turns), real Git
+failure/correction, project isolation, actual daemon restart and idempotent
+replay, then removes the disposable credential/profile. Supply the API key
+at the hidden prompt or via the environment; no production project is used.
+A diagnostic ZIP is saved in Downloads. The existing legacy proposal acceptance
+remains available without `--workflow`. A sandbox-dependent skip is reported
+separately; a green mock-provider test does not prove live mixed-provider execution.

@@ -244,6 +244,31 @@ class AcceptanceTest(unittest.TestCase):
         self.assertFalse(dict(acceptance.continuity_checks("p",request,run="002",switches=True))["Continuity: same-session model switch with reasoning fixed"])
 
 class RunnerTest(unittest.TestCase):
+    def test_live_postflight_blocks_after_browser_failure(self):
+        from unittest.mock import Mock
+        from fork_local_runner import live_postflight
+        daemon = Mock()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(live_postflight("FAIL", {}, daemon, "project", {}, "run"), ["BLOCKED"])
+        self.assertEqual(daemon.mock_calls, [])
+
+    def test_live_postflight_requires_real_usage_and_receipts(self):
+        from unittest.mock import Mock, patch
+        from fork_local_runner import live_postflight
+        verifier = {"continuity_checks": lambda *args: [], "usage_checks": lambda *args: []}
+        ids = {"source": "s", "destination": "d", "reviewer": "r"}
+        for actual in (False, True):
+            with self.subTest(actual=actual):
+                daemon = Mock()
+                daemon.process.pid = 1
+                daemon.start.side_effect = lambda: setattr(daemon.process, "pid", 2)
+                snapshot = {"usage": [("s", 100, 1)] if actual else [],
+                            "histories": {key: {"memory": ["note"], "turns": [("t", "completed", None, None)] if actual else []}
+                                          for key in ids}}
+                with patch("fork_local_runner.stable_snapshot", return_value=snapshot), redirect_stdout(io.StringIO()):
+                    self.assertEqual(live_postflight("PASS", verifier, daemon, "project", ids, "run"),
+                                     ["PASS", "PASS"] if actual else ["FAIL", "FAIL"])
+
     def test_discovery_never_accepts_metered_or_unverified_accounts(self):
         from fork_local_runner import eligible
         base = {"id": "device-codex", "provider": "codex", "device": True, "kind": "subscription",

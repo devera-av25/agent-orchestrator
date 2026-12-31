@@ -418,6 +418,31 @@ def fixture_ready(request, project, sid, member_id, provider, account_id, eviden
         time.sleep(1)
 
 
+def live_postflight(browser_status, verifier, daemon, project, ids, run):
+    if browser_status != "PASS":
+        print("BLOCKED: live continuity, token collection and receipt persistence not verified because the browser scenario did not complete", flush=True)
+        return ["BLOCKED"]
+    request = daemon.request
+    results = []
+    for label, passed in list(verifier["continuity_checks"](project, request, run, True)) + list(verifier["usage_checks"](project, request)):
+        print_check(label, passed)
+        results.append("PASS" if passed else "FAIL")
+    before = stable_snapshot(request, project, ids)
+    passed = any(sid in ids.values() and tokens > 0 and events > 0 for sid, tokens, events in before["usage"])
+    print_check("Live usage: positive tokens and events in fixture conversations", passed)
+    results.append("PASS" if passed else "FAIL")
+    previous_pid = daemon.process.pid
+    daemon.stop()
+    daemon.start()
+    after = stable_snapshot(request, project, ids)
+    passed = (daemon.process.pid != previous_pid and before == after
+              and all(before["histories"][k]["memory"] for k in ("source", "reviewer"))
+              and all(any(t[1] == "completed" for t in history["turns"]) for history in before["histories"].values()))
+    print_check("Actual isolated daemon restart: receipts, bindings, roster, memory and usage persist", passed)
+    results.append("PASS" if passed else "FAIL")
+    return results
+
+
 def live(verifier):
     home = Path.home() / ".ao" / "dev" / "fork-acceptance"
     for directory in (home.parents[1], home.parent, home):
@@ -501,19 +526,10 @@ def live(verifier):
             browser_args += ["--reporter=list,json"]
             env["PLAYWRIGHT_JSON_OUTPUT_FILE"] = str(REPORT.path / "live-browser-results.json")
             env["AO_ACCEPTANCE_OUTPUT"] = str(REPORT.path / "live-browser-artifacts")
-        results.append(run_command("Live group-chat renderer and native receipt tests", browser_args,
-                                   ROOT / "frontend", env, timeout=900))
-        for label, passed in list(verifier["continuity_checks"](project, request, run, True)) + list(verifier["usage_checks"](project, request)):
-            print_check(label, passed)
-            results.append("PASS" if passed else "FAIL")
-        before = stable_snapshot(request, project, ids)
-        previous_pid = daemon.process.pid
-        daemon.stop()
-        daemon.start()
-        after = stable_snapshot(request, project, ids)
-        passed = daemon.process.pid != previous_pid and before == after and all(before["histories"][k]["memory"] for k in ("source", "reviewer"))
-        print_check("Actual isolated daemon restart: receipts, bindings, roster, memory and usage persist", passed)
-        results.append("PASS" if passed else "FAIL")
+        browser_status = run_command("Live group-chat renderer and native receipt tests", browser_args,
+                                     ROOT / "frontend", env, timeout=900)
+        results.append(browser_status)
+        results.extend(live_postflight(browser_status, verifier, daemon, project, ids, run))
         (profile / "result.json").write_text(json.dumps({"project": project, "run": run, "results": results}, indent=2))
         return results
     except (OSError, RuntimeError, KeyError, ValueError, subprocess.SubprocessError) as exc:

@@ -34,21 +34,26 @@ async function receipt(request: APIRequestContext, session: string, tag: string,
 	return result!;
 }
 
+async function select(page: Page, name: string, value: string) {
+	const picker = page.getByRole("combobox", { name, exact: true });
+	await picker.selectOption(value);
+	await expect(picker).toHaveValue(value);
+}
+
 async function policy(page: Page, nativeProvider: string, model: string, effort: string) {
 	await page.getByRole("button", { name: "Advanced", exact: true }).click();
-	await page.getByLabel("Apply to", { exact: true }).selectOption("message");
-	await page.getByLabel("Provider for new conversation", { exact: true }).selectOption(nativeProvider);
-	await page.getByLabel("Model", { exact: true }).selectOption(model);
-	await page.getByLabel("Reasoning effort", { exact: true }).selectOption(effort);
+	await select(page, "Apply to", "message");
+	await select(page, "Provider for new conversation", nativeProvider);
+	await select(page, "Model", model);
+	await select(page, "Reasoning effort", effort);
 	await page.keyboard.press("Escape");
 }
 
 async function send(page: Page, session: string, prompt: string, nativeProvider: string,
 	model = "__dynamic", effort = "__dynamic", direct = false) {
-	const picker = page.getByLabel(direct ? "Recipient conversation" : "Mention agent", { exact: true });
-	await picker.selectOption(session);
+	await select(page, direct ? "Recipient conversation" : "Mention agent", session);
 	const name = session === ids.reviewer ? "Acceptance Reviewer" : "Acceptance Developer";
-	const message = page.getByLabel("Message", { exact: true });
+	const message = page.getByRole("textbox", { name: "Message", exact: true });
 	await message.fill(prompt);
 	await policy(page, nativeProvider, model, effort);
 	const button = page.getByRole("button", { name: `Send ${direct ? "direct" : "group"} message to ${name}` });
@@ -67,9 +72,9 @@ test("isolated real team routing, independent locks and continuity", async ({ pa
 	await installFakeBridge(page, { daemonPort: port, locale: "en" });
 	await page.goto(`/#/projects/${project}?view=team`);
 	await expect(page.getByRole("heading", { name: new RegExp(project) })).toBeVisible();
-	const message = page.getByLabel("Message", { exact: true });
+	const message = page.getByRole("textbox", { name: "Message", exact: true });
 	await expect(message).toBeVisible();
-	await page.getByLabel("Mention agent", { exact: true }).selectOption(ids.source);
+	await select(page, "Mention agent", ids.source);
 	const sendSource = page.getByRole("button", { name: "Send group message to Acceptance Developer" });
 	await expect(sendSource).toBeDisabled();
 	const nonce = "AO-CONTINUITY-BLUE-62-" + run;

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { components } from "../src/api/schema";
 import { agentReadiness } from "../src/renderer/test/agent-readiness-fixtures";
+import { executionPolicyFixture } from "../src/renderer/test/execution-policy-fixture";
 import { installFakeAgent } from "./support/fake-bridge";
 
 const projectId = "m616-team-navigation";
@@ -41,11 +42,15 @@ test.use({ serviceWorkers: "block" });
 test("@P0 project team navigation keeps group, direct messages and usage isolated without sending", async ({ page, baseURL }) => {
 	const renderer = new URL(baseURL!);
 	const teamWrites: string[] = [];
+	const importedEfforts: (string|null|undefined)[] = [];
 	await installFakeAgent(page, {
 		projectId, projectName: project.name, daemonPort: Number(renderer.port),
 		workers: [{ id: sessionId, title: member.name, mode: "chat", provider: "codex", status: "idle" }],
 	});
-	await page.route("**/*", async route => {
+	await page.addInitScript(({projectId,member})=>{
+        localStorage.setItem("ao.team.execution.v2:"+JSON.stringify([projectId,member.id]),JSON.stringify({effort:"low"}));
+    },{projectId,member});
+    await page.route("**/*", async route => {
 		const request = route.request();
 		const url = new URL(request.url());
 		if (url.origin !== renderer.origin) return route.abort();
@@ -55,7 +60,16 @@ test("@P0 project team navigation keeps group, direct messages and usage isolate
 		if (url.pathname === "/api/v1/agents/readiness" || url.pathname === "/api/v1/agents/readiness/ensure") {
 			return route.fulfill({ json: { agents: [agentReadiness("codex", "Codex")] } });
 		}
-		if (request.method() !== "GET") {
+		if (url.pathname === "/api/v1/settings/execution-policy" && request.method()==="POST") {
+            const body=request.postDataJSON();
+            if(body.edit)teamWrites.push("execution policy edit");
+            if(body.projectId===projectId&&body.memberId===member.id){
+                importedEfforts.push(body.legacy.project.effort);
+                body.legacy.project={effort:"high"};
+            }
+            return route.fulfill({json:executionPolicyFixture({body}).data});
+        }
+        if (request.method() !== "GET") {
 			if (/^\/api\/v1\/(projects|sessions|agents|settings\/(workforce|api-providers))(\/|$)/.test(url.pathname)) {
 				teamWrites.push(`${request.method()} ${url.pathname}`);
 			}
@@ -66,6 +80,7 @@ test("@P0 project team navigation keeps group, direct messages and usage isolate
 		case "/api/v1/projects": return route.fulfill({ json: { projects: [project] } });
 		case "/api/v1/sessions": return route.fulfill({ json: { sessions: [session] } });
 		case `/api/v1/sessions/${sessionId}/conversation`: return route.fulfill({ json: snapshot });
+        case `/api/v1/sessions/${sessionId}/conversation/models`: return route.fulfill({json:{models:[{id:"fixture-model",displayName:"Fixture model",default:true,efforts:["low","high"]}],selected:snapshot.settings}});
 		case "/api/v1/usage/report": return route.fulfill({ json: usage });
 		case "/api/v1/settings/workforce": return route.fulfill({ json: { members: [], revision: "fixture" } });
 		case "/api/v1/settings/api-providers": return route.fulfill({ json: { providers: [] } });
@@ -99,7 +114,11 @@ test("@P0 project team navigation keeps group, direct messages and usage isolate
 	await expect(group).toHaveAttribute("aria-pressed", "false");
 	await page.getByRole("combobox", { name: "Recipient conversation", exact: true }).selectOption(sessionId);
 	await expect(directRow).toBeVisible();
-	await expect(groupRow).toHaveCount(0);
+    await page.getByRole("button",{name:"Advanced",exact:true}).click();
+    await expect(page.getByLabel("Reasoning effort",{exact:true})).toHaveValue("high");
+    expect(importedEfforts).toContain("low");
+    await page.keyboard.press("Escape");
+    await expect(groupRow).toHaveCount(0);
 	await expect(composer).toBeVisible();
 
 	await tokens.click();

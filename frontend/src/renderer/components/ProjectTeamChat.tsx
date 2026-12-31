@@ -8,7 +8,7 @@ import { collaborationRecommended, recommendRecipient, nativeSubscription, subsc
 import { safeTeamSettings, routeSettingsMatch } from "../lib/team-routing";
 import { useSettings } from "../hooks/useSettings";
 import { TeamExecutionPolicy } from "./TeamExecutionPolicy";
-import { applyExecutionRoute, chooseExecutionAccount, effectiveExecutionPolicy, policyProvider, providerConfigModels, resolveExecutionRoute, type ExecutionPolicy, type ExecutionPolicyOverride } from "../lib/execution-routing";
+import { applyExecutionRoute, chooseExecutionAccount, effectiveExecutionPolicy, daemonExecutionPolicy, mergeExecutionPolicies, resolveDaemonExecutionPolicy, policyProvider, providerConfigModels, resolveExecutionRoute, type ExecutionPolicy, type ExecutionPolicyOverride } from "../lib/execution-routing";
 import { apiContinuityText, chooseHandoffAccount, continuityText, handoffRequested, idleForHandoff, latestAPIContinuity, latestContinuitySource, localTeamSession, originalTeamText } from "../lib/team-continuity";
 import type { NativeTeamModel } from "../lib/team-routing";
 import { ProjectTeamRouting } from "./ProjectTeamRouting";
@@ -165,10 +165,22 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	const memberName = (session: Session) => byID.get(session.teamMemberId ?? "")?.name ?? session.displayName ?? session.id;
 	const snapshot = readiness.data;
 	const identity = selected?.teamMemberId ?? dormant?.id ?? "";
-	let policy: ExecutionPolicy = {};
+	const persistedPolicy = useQuery({
+  queryKey:["team-execution-policy",project.id,identity],
+  enabled:Boolean(workspace&&identity),retry:false,
+  queryFn:()=>daemonExecutionPolicy(project.id,identity),
+ });
+ let policy: ExecutionPolicy = {};
 	let policyError = "";
 	try {
-		if(identity) policy = effectiveExecutionPolicy(project.id,identity,composer.executionOverride?.member===identity ? composer.executionOverride.policy : undefined);
+		if(identity) {
+   const message=composer.executionOverride?.member===identity?composer.executionOverride.policy:undefined;
+   if(workspace) {
+    if(persistedPolicy.isError)policyError=t("team.executionSaveFailed");
+    else if(!persistedPolicy.data)policyError=t("team.chatChecking");
+    else policy=mergeExecutionPolicies(persistedPolicy.data.policy,message??{});
+   } else policy=effectiveExecutionPolicy(project.id,identity,message);
+  }
 		if(selected && !(auto && handoffRequested(draft)) && policyProvider(policy) && policyProvider(policy)!==teamProviderForHarness(selected.harness)) policyError=t("team.routeUnavailable");
 	} catch { policyError=t("team.executionSaveFailed"); }
 	const routePreview = useQuery({
@@ -302,8 +314,8 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 		const retry = prev?.target === target && prev.text === text && prev.group === group ? prev : undefined;
 		const id = retry?.id ?? (group ? GROUP : DIRECT) + crypto.randomUUID();
 		const autoRoute = retry?.autoRoute ?? auto;
-		const secure = retry?.secure ?? Boolean(workspace || policy.provider || policy.model || policy.effort);
-		const executionPolicy = retry?.policy ?? policy;
+		let secure = retry?.secure ?? Boolean(workspace || policy.provider || policy.model || policy.effort);
+		let executionPolicy = retry?.policy ?? policy;
 		update({ receipt: { ...retry, target, text, group, id, secure, autoRoute, policy:executionPolicy }, pending: true, notice: "" });
 		let sessionId = target;
 		let requestedAccountId = retry?.accountId;
@@ -316,7 +328,12 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 			return latestContinuitySource(scoped,refreshed,project.id,member,group);
 		};
 		try {
-			const logicalMember = dormant ?? (auto && selected && handoffRequested(text) && snapshot?.controller !== "busy" ? byID.get(selected.teamMemberId ?? "") : undefined);
+   if(identity && !retry?.submitted) {
+    executionPolicy=await resolveDaemonExecutionPolicy(project.id,identity,composer.executionOverride?.member===identity?composer.executionOverride.policy:undefined);
+    secure=Boolean(workspace||executionPolicy.provider||executionPolicy.model||executionPolicy.effort);
+    update({receipt:{...retry,target,text,group,id,secure,autoRoute,policy:executionPolicy}});
+   }
+   const logicalMember = dormant ?? (auto && selected && handoffRequested(text) && snapshot?.controller !== "busy" ? byID.get(selected.teamMemberId ?? "") : undefined);
 			if (logicalMember && (!retry?.wireText || dormant || retry?.accountId)) {
 				const {data: accounts,error: accountError} = await apiClient.GET("/api/v1/agents/accounts",{params:{query:{cached:true}}});
 				const all = accounts?.accounts??[];
@@ -476,7 +493,8 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
    <div className="space-y-1 py-2">
     {(launchAccounts.data??[]).map(a=><p key={a.id}>{a.provider} · {a.name||a.id} · {t(subscriptionAccount(a)?"team.providerEligible":!["codex","claude","agy"].includes(a.provider)?"team.providerUnsupported":a.kind!=="subscription"?"team.providerMetered":"team.providerUnavailable")}</p>)}
     {(providerCatalog.data?.installed??[]).filter(a=>!teamProviderForHarness(a.id)).map(a=><p key={a.id}>{a.label} · {t(providerCatalog.data?.authorized?.some(x=>x.id===a.id)?"team.providerAuthorizedUnsupported":"team.providerUnsupported")}</p>)}
-    {providerCatalog.isError||launchAccounts.isError ? <p>{t("team.routeUnavailable")}</p> : null}
+    {(apiRegistry.data?.providers??[]).map(p=><p key={"api:"+p.id}>{p.name} · {t(p.enabled?"team.providerMetered":"team.providerUnavailable")}</p>)}
+    {providerCatalog.isError||launchAccounts.isError||apiRegistry.isError ? <p>{t("team.routeUnavailable")}</p> : null}
    </div>
   </details>:null}
   <div className="flex flex-wrap gap-2">

@@ -1,3 +1,4 @@
+import { executionRouteFixture } from "../test/execution-route-fixture";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import { applyExecutionRoute, chooseExecutionAccount, clearExecutionPolicy, effectiveExecutionPolicy, policyProvider, resolveExecutionRoute, saveExecutionPolicy, saveWorkforceExecutionPolicy, readExecutionPolicy, readWorkforceExecutionPolicy } from "./execution-routing";
@@ -92,7 +93,7 @@ describe("independent execution preferences",()=>{
 });
 
 const native = vi.hoisted(() => ({get:vi.fn(),patch:vi.fn()}));
-vi.mock("./api-client", () => ({apiClient:{GET:native.get,PATCH:native.patch}}));
+vi.mock("./api-client", () => ({apiClient:{GET:native.get,PATCH:native.patch,POST:(_route:string,options:Parameters<typeof executionRouteFixture>[0])=>Promise.resolve(executionRouteFixture(options))}}));
 
 describe("AGY native route confirmation",()=>{
 	type Snapshot = components["schemas"]["ConversationSnapshotResponse"];

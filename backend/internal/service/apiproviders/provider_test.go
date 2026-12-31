@@ -306,3 +306,39 @@ func TestProviderContinuityRouting(t *testing.T) {
 		t.Fatal("invalid continuity projection")
 	}
 }
+
+func TestProviderDiscoveryCredentialEchoAndRestart(t *testing.T) {
+	const key = "fixture-disposable-api-key"
+	dir := t.TempDir()
+	s := New(dir)
+	calls := 0
+	s.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Method != "GET" || r.URL.Path != "/models" || r.Header.Get("Authorization") != "Bearer "+key {
+			t.Fatal("unexpected provider access")
+		}
+		return mockResponse(`{"data":[{"id":"echo-` + key + `"},{"id":"deepseek-flash"}]}`), nil
+	})
+	p := Provider{ID: "deepseek", Name: "DeepSeek", BaseURL: DeepSeekURL, Protocol: "auto", Enabled: true}
+	got, err := s.Save(context.Background(), SaveRequest{p, key})
+	if err != nil || len(got.Providers) != 1 || len(got.Providers[0].Models) != 1 || got.Providers[0].Models[0].ID != "deepseek-flash" {
+		t.Fatalf("unexpected public catalog: %v", err)
+	}
+	restarted := New(dir)
+	got, err = restarted.List()
+	b, _ := json.Marshal(got)
+	if err != nil || strings.Contains(string(b), key) || calls != 1 {
+		t.Fatal("credential leaked or unexpected request")
+	}
+	st, err := restarted.read()
+	if err != nil || st.Providers[0].APIKey != key {
+		t.Fatal("credential was not persisted")
+	}
+	if _, err = restarted.Disable("deepseek"); err != nil {
+		t.Fatal(err)
+	}
+	st, err = restarted.read()
+	if err != nil || st.Providers[0].APIKey != "" {
+		t.Fatal("credential not removed")
+	}
+}

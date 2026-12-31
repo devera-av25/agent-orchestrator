@@ -1,9 +1,10 @@
+import { executionRouteFixture } from "../test/execution-route-fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import { applyExecutionRoute, providerConfigModels, resolveExecutionRoute } from "./execution-routing";
 
 const mock = vi.hoisted(()=>({get:vi.fn(),patch:vi.fn()}));
-vi.mock("./api-client",()=>({apiClient:{GET:mock.get,PATCH:mock.patch}}));
+vi.mock("./api-client",()=>({apiClient:{GET:mock.get,PATCH:mock.patch,POST:(_route:string,options:Parameters<typeof executionRouteFixture>[0])=>Promise.resolve(executionRouteFixture(options))}}));
 type Option = components["schemas"]["ConversationConfigOptionResponse"];
 type Snapshot = components["schemas"]["ConversationSnapshotResponse"];
 const option=(id:string,currentValue:string,values:string[],category?:string):Option=>({id,name:id,type:"select",currentValue,category,choices:values.map(value=>({value,name:value}))});

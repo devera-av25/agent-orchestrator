@@ -1,6 +1,6 @@
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorMessage } from "./api-client";
-import { applyExecutionRoute, chooseExecutionAccount, effectiveExecutionPolicy, policyProvider, type ExecutionPolicy } from "./execution-routing";
+import { applyExecutionRoute, chooseExecutionAccount, resolveDaemonExecutionPolicy, policyProvider, type ExecutionPolicy } from "./execution-routing";
 import { safeTeamSettings } from "./team-routing";
 import { nativeSubscription, subscriptionAccount, subscriptionBindingAllowed, teamHarnessForProvider, teamProviderForHarness, type WorkforceMember } from "./workforce-routing";
 
@@ -34,9 +34,10 @@ export async function initializeWorkflow(projectId: string, participants: Workfl
 	const accountList = accounts.data.accounts;
 	const sessionList = listed.data.sessions;
 	const roster = [...(p.config?.teamMembers ?? [])];
-	const plans = participants.map((participant, stage) => {
+	const policies = goal===undefined?participants.map(()=>({} as ExecutionPolicy)):await Promise.all(participants.map(p=>resolveDaemonExecutionPolicy(projectId,p.member.id)));
+ const plans = participants.map((participant, stage) => {
 		const allowMixed = stage === 1 && mixed;
-		const policy: ExecutionPolicy = goal===undefined ? {} : effectiveExecutionPolicy(projectId,participant.member.id);
+		const policy: ExecutionPolicy = policies[stage];
 		const locked = policyProvider(policy);
 		const existing = roster.find(m => m.id === participant.member.id);
 		if (existing?.archived || (!existing && roster.some(m => m.name.toLowerCase() === participant.member.name.toLowerCase()))) fail("Project identity changed. Refresh the plan.");

@@ -286,7 +286,9 @@ func (s *Store) discover(ctx context.Context, p storedProvider) ([]Model, error)
 	models := []Model{}
 	seen := map[string]bool{}
 	for _, m := range response.Data {
-		if m.ID == "" || len(m.ID) > 256 || strings.ContainsAny(m.ID, " \t\r\n\x00") || seen[m.ID] {
+		// Discovery metadata is provider-controlled. Never expose an echoed
+		// credential as a public model ID, even from a compatible endpoint.
+		if m.ID == "" || len(m.ID) > 256 || strings.ContainsAny(m.ID, " \t\r\n\x00") || seen[m.ID] || strings.Contains(m.ID, p.APIKey) {
 			continue
 		}
 		if len(m.OutputModalities) > 0 {
@@ -335,6 +337,9 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (Registry, error) {
 		return Registry{}, err
 	}
 	if p.APIKey == "" || len(p.APIKey) > 4096 || strings.ContainsAny(p.APIKey, "\r\n\x00") {
+		return Registry{}, ErrInvalid
+	}
+	if strings.Contains(p.ID, p.APIKey) || strings.Contains(p.Name, p.APIKey) || strings.Contains(p.BaseURL, p.APIKey) {
 		return Registry{}, ErrInvalid
 	}
 	models, err := s.discover(ctx, p)

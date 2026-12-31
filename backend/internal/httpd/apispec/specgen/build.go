@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentmcp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/apiproviders"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/executionpolicy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -2368,6 +2369,18 @@ func shellTerminalOperations() []operation {
 			reqBody: controllers.Workforce{},
 			resps:   []respUnit{{http.StatusOK, controllers.Workforce{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}},
 		},
+		{
+			method: http.MethodPost, path: "/api/v1/settings/execution-policy", id: "resolveExecutionPolicy", tag: "settings",
+			summary: "Migrate, resolve or update local team execution locks",
+			reqBody: executionpolicy.Request{},
+			resps:   []respUnit{{http.StatusOK, executionpolicy.Response{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}},
+		},
+        {
+            method: http.MethodPost, path: "/api/v1/settings/execution-route", id: "resolveExecutionRoute", tag: "settings",
+            summary: "Resolve team model and reasoning from an observed native catalog",
+            reqBody: executionpolicy.RouteRequest{},
+            resps: []respUnit{{http.StatusOK, executionpolicy.Route{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}},
+        },
 		{
 			method: http.MethodPut, path: "/api/v1/settings/standalone-default", id: "updateStandaloneDefault", tag: "settings",
 			summary: "Choose the default agent and model for sessions without a project",

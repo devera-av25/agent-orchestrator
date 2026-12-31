@@ -169,6 +169,10 @@ The roadmap below supersedes new parallel engines or duplicate tooling.
 
 ## Recommended next implementation
 
+The [6.17 provider policy validation candidate](fork-provider-policy-6.17.md)
+implements the first daemon-owned policy boundary; the full 6.17 exit gate
+remains open pending local validation and remaining consolidation.
+
 See the [6.16 integration decision record](fork-upstream-sync-6.16.md) for the
 pinned sync, dispositions and completed acceptance checks. After verification
 of the isolated integration branch publication, 6.17 and 6.18 are the

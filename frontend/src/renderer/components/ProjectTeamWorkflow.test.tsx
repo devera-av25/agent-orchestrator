@@ -1,3 +1,5 @@
+import { executionPolicyFixture } from "../test/execution-policy-fixture";
+import { executionRouteFixture } from "../test/execution-route-fixture";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -5,7 +7,7 @@ import { ProjectTeamWorkflow } from "./ProjectTeamWorkflow";
 import type { components } from "../../api/schema";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn() }));
-vi.mock("../lib/api-client", async (original) => ({ ...await original<typeof import("../lib/api-client")>(), apiClient: { GET: mocks.get, POST: mocks.post, PUT: mocks.put, PATCH: mocks.patch } }));
+vi.mock("../lib/api-client", async (original) => ({ ...await original<typeof import("../lib/api-client")>(), apiClient: { GET: mocks.get, POST: (route:string,options:Parameters<typeof executionPolicyFixture>[0]|Parameters<typeof executionRouteFixture>[0]) => route==="/api/v1/settings/execution-policy"?Promise.resolve(executionPolicyFixture(options as Parameters<typeof executionPolicyFixture>[0])):route==="/api/v1/settings/execution-route"?Promise.resolve(executionRouteFixture(options as Parameters<typeof executionRouteFixture>[0])):mocks.post(route,options), PUT: mocks.put, PATCH: mocks.patch } }));
 
 describe("team knowledge probe", () => {
 

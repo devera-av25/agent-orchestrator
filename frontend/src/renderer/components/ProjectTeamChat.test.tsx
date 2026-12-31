@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { executionPolicyFixture } from "../test/execution-policy-fixture";
+import { executionRouteFixture } from "../test/execution-route-fixture";
 import { TeamExecutionPolicy } from "./TeamExecutionPolicy";
 import { ProjectTeamChat, teamChatMessages, useTeamChatComposers } from "./ProjectTeamChat";
 import type { components } from "../../api/schema";
@@ -26,7 +28,7 @@ describe("team chat projection", () => {
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), navigate: vi.fn() }));
 vi.mock("../lib/api-client", async (original) => ({
 	...await original<typeof import("../lib/api-client")>(),
-	apiClient: { GET: mocks.get, POST: mocks.post, PATCH: mocks.patch, PUT: mocks.put },
+	apiClient: { GET: mocks.get, POST: (route: string, options: Parameters<typeof executionPolicyFixture>[0] | Parameters<typeof executionRouteFixture>[0]) => route==="/api/v1/settings/execution-policy" ? Promise.resolve(executionPolicyFixture(options as Parameters<typeof executionPolicyFixture>[0])) : route==="/api/v1/settings/execution-route" ? Promise.resolve(executionRouteFixture(options as Parameters<typeof executionRouteFixture>[0])) : mocks.post(route,options), PATCH: mocks.patch, PUT: mocks.put },
 }));
 vi.mock("@tanstack/react-router", async (original) => ({
 	...await original<typeof import("@tanstack/react-router")>(),
@@ -476,6 +478,7 @@ describe("live execution policy catalog", () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const onOverride = vi.fn();
 		render(<QueryClientProvider client={client}><TeamExecutionPolicy project="p" member="d" hint="codex" sessionId="d" onOverride={onOverride}/></QueryClientProvider>);
+		await waitFor(()=>expect(screen.getByLabelText("Apply to")).toBeEnabled());
 		fireEvent.change(screen.getByLabelText("Apply to"), { target: { value: "message" } });
 		await screen.findByRole("option", { name: "Locked · Live only" });
 		expect(screen.queryByRole("option", { name: "Locked · Static only" })).toBeNull();

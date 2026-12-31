@@ -113,7 +113,7 @@ export async function applyExecutionRoute(sessionId: string, provider: TeamProvi
 	if (provider !== "codex") return applyProviderConfigRoute(sessionId,provider,text,policy,fresh,disabled);
 	const {data:catalog,error} = await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/models",{params:{path}});
 	if (error || !catalog || !routeSettingsMatch(catalog.selected,fresh.settings)) throw new Error("Live model choices or settings changed.");
-	const route = resolveExecutionRoute(text,provider,catalog.models.filter(m=>!disabled.includes(m.id)),fresh.settings,policy);
+	const route = await resolveDaemonRoute(text,provider,catalog.models.filter(m=>!disabled.includes(m.id)),fresh.settings,policy);
 	const change = (route.model !== "default" && route.model !== fresh.settings.model) || (route.effort !== undefined && route.effort !== fresh.settings.reasoningEffort);
 	// Never mutate the model of an in-flight or queued turn.
 	if (change && (fresh.controller !== "ready" || fresh.turns?.some(t=>t.state==="queued"))) throw new Error("Wait for the recipient queue to drain before changing the execution route.");
@@ -169,7 +169,7 @@ async function applyProviderConfigRoute(sessionId: string, provider: TeamProvide
 	}
 	// A locked effort alone must not assume that another model supports it.
 	const modelPolicy = policy.model ? {...policy,effort:undefined} : policy;
-	let route = resolveExecutionRoute(text,provider,catalog,{model:current},modelPolicy);
+	let route = await resolveDaemonRoute(text,provider,catalog,{model:current},modelPolicy);
 	// "default" is a real ACP picker choice (e.g. Claude); retain it only when
 	// the provider explicitly offers it and no other eligible model exists.
 	const model = route.model;
@@ -201,7 +201,7 @@ async function applyProviderConfigRoute(sessionId: string, provider: TeamProvide
 		if(policy.effort) throw new Error(`${provider}: locked reasoning is not available on the provider default.`);
 		route={...route,effort:undefined};
 	} else {
-		route=resolveExecutionRoute(text,provider,[live],{model},policy);
+		route=await resolveDaemonRoute(text,provider,[live],{model},policy);
 	}
 	const thinking = effortOption(options);
 	if(route.effort!==undefined && route.effort!==thinking?.currentValue) {
@@ -218,4 +218,68 @@ async function applyProviderConfigRoute(sessionId: string, provider: TeamProvide
 		!["ready","busy"].includes(confirmed.controller)||
 		!providerSettingsMatch(provider,model,nativeEffort,confirmed.settings)) throw new Error(`${provider}: native route could not be confirmed.`);
 	return route;
+}
+
+// The daemon is authoritative. Local storage remains a migration/preview
+// cache only; a failed daemon request must never silently unlock dispatch.
+type WirePolicy = {provider?: string|null; model?: {provider:string;id:string}; effort?:string|null};
+type PolicyLayers = {workforce:WirePolicy;member:WirePolicy;project:WirePolicy};
+type PolicyResult = {revision:string;layers:PolicyLayers;effective:WirePolicy;conflict:boolean};
+function toWire(p: ExecutionPolicyOverride): WirePolicy {
+ return {
+  ...(p.provider!==undefined?{provider:p.provider??""}:{}),
+  ...(p.model!==undefined?{model:p.model??{provider:"",id:""}}:{}),
+  ...(p.effort!==undefined?{effort:p.effort??""}:{}),
+ };
+}
+function fromWire(p: WirePolicy): ExecutionPolicyOverride {
+ return parsePolicy(JSON.stringify({
+  ...(p.provider!==undefined?{provider:p.provider||null}:{}),
+  ...(p.model!==undefined?{model:p.model.id?p.model:null}:{}),
+  ...(p.effort!==undefined?{effort:p.effort||null}:{}),
+ }));
+}
+export async function daemonExecutionPolicy(project:string,member:string,message:ExecutionPolicyOverride={}, edit?:{scope:"workforce"|"member"|"project";policy:ExecutionPolicyOverride;revision:string}) {
+ const legacyPresent={
+  workforce:localStorage.getItem(workforceKey)!==null,
+  member:Boolean(member&&(localStorage.getItem(key("",member))!==null||localStorage.getItem(legacyKey("",member))!==null)),
+  project:Boolean(project&&member&&(localStorage.getItem(key(project,member))!==null||localStorage.getItem(legacyKey(project,member))!==null)),
+ };
+ const legacy = {
+  workforce:toWire(readWorkforceExecutionPolicy()),
+  member:member?toWire(readExecutionPolicy("",member)):{},
+  project:project&&member?toWire(readExecutionPolicy(project,member)):{},
+ };
+ const {data,error} = await apiClient.POST("/api/v1/settings/execution-policy",{
+  body:{projectId:project,memberId:member,legacy,legacyPresent,message:toWire(message),...(edit?{edit:{...edit,policy:toWire(edit.policy)}}:{})},
+ });
+ if(error||!data?.revision||!data.layers||!data.effective)throw new Error("Execution policy unavailable or changed. Refresh before retrying.");
+ const result:PolicyResult=data;
+ const layers={workforce:fromWire(result.layers.workforce),member:fromWire(result.layers.member),project:fromWire(result.layers.project)};
+ // Do not manufacture an absent legacy scope from an empty daemon read.
+ if(legacyPresent.workforce||Object.keys(layers.workforce).length)saveWorkforceExecutionPolicy(layers.workforce);
+ if(member&&(legacyPresent.member||Object.keys(layers.member).length))saveExecutionPolicy("",member,layers.member);
+ if(project&&member&&(legacyPresent.project||Object.keys(layers.project).length))saveExecutionPolicy(project,member,layers.project);
+ return {revision:result.revision,layers,policy:mergeExecutionPolicies(fromWire(result.effective)),conflict:result.conflict};
+}
+export async function resolveDaemonExecutionPolicy(project:string,member:string,message:ExecutionPolicyOverride={}) {
+ const result=await daemonExecutionPolicy(project,member,message);
+ if(result.conflict)throw new Error("Locked provider and model conflict.");
+ return result.policy;
+}
+
+// A native route is selected by the daemon from the observed live catalog.
+// The JS resolver above is retained only for previews and handoff ranking.
+export async function resolveDaemonRoute(text:string,provider:TeamProvider,models:NativeTeamModel[],settings:TeamSettings,policy:ExecutionPolicy) {
+ const {data,error}=await apiClient.POST("/api/v1/settings/execution-route",{body:{
+  provider,text,models:models.map(m=>({id:m.id,default:Boolean(m.default),efforts:m.efforts,defaultEffort:m.defaultEffort})),
+  currentModel:settings.model??"",policy:toWire(policy),
+ }});
+ if(error||!data||!["simple","standard","complex"].includes(data.complexity))throw new Error(provider+": no advertised model satisfies the execution policy. Check the model and reasoning locks and live provider choices.");
+ // Never apply an unadvertised result, even if the daemon response is malformed.
+ const model=models.find(m=>m.id===data.model);
+ if(!model||(data.effort!==undefined&&!model.efforts?.includes(data.effort))||
+ (policy.model&&policy.model.id!==data.model)||(policy.effort&&policy.effort!==data.effort)||
+ (data.model==="default"&&(policy.model||policy.effort)))throw new Error("Native route was not resolved exactly.");
+ return {model:data.model,effort:data.effort,complexity:data.complexity as "simple"|"standard"|"complex"};
 }

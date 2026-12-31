@@ -7857,6 +7857,40 @@ export interface paths {
         patch: operations["updateComputerUse"];
         trace?: never;
     };
+    "/api/v1/settings/execution-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Migrate, resolve or update local team execution locks */
+        post: operations["resolveExecutionPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/execution-route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve team model and reasoning from an observed native catalog */
+        post: operations["resolveExecutionRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/harness-defaults/{agent}": {
         parameters: {
             query?: never;
@@ -12262,6 +12296,62 @@ export interface components {
             providerAttribution: "observed" | "inferred" | "mixed";
             /** Format: int64 */
             totalNanos: number;
+        };
+        ExecutionpolicyEdit: {
+            policy: components["schemas"]["ExecutionpolicyPolicy"];
+            revision: string;
+            scope: string;
+        };
+        ExecutionpolicyLayers: {
+            member: components["schemas"]["ExecutionpolicyPolicy"];
+            project: components["schemas"]["ExecutionpolicyPolicy"];
+            workforce: components["schemas"]["ExecutionpolicyPolicy"];
+        };
+        ExecutionpolicyMigrationPresence: {
+            member: boolean;
+            project: boolean;
+            workforce: boolean;
+        };
+        ExecutionpolicyModel: {
+            default: boolean;
+            defaultEffort?: string;
+            efforts?: string[];
+            id: string;
+        };
+        ExecutionpolicyModelLock: {
+            id: string;
+            provider: string;
+        };
+        ExecutionpolicyPolicy: {
+            effort?: null | string;
+            model?: components["schemas"]["ExecutionpolicyModelLock"];
+            provider?: null | string;
+        };
+        ExecutionpolicyRequest: {
+            edit?: components["schemas"]["ExecutionpolicyEdit"];
+            legacy: components["schemas"]["ExecutionpolicyLayers"];
+            legacyPresent: components["schemas"]["ExecutionpolicyMigrationPresence"];
+            memberId: string;
+            message: components["schemas"]["ExecutionpolicyPolicy"];
+            projectId: string;
+        };
+        ExecutionpolicyResponse: {
+            conflict: boolean;
+            effective: components["schemas"]["ExecutionpolicyPolicy"];
+            layers: components["schemas"]["ExecutionpolicyLayers"];
+            revision: string;
+        };
+        ExecutionpolicyRoute: {
+            complexity: string;
+            effort?: string;
+            model: string;
+        };
+        ExecutionpolicyRouteRequest: {
+            currentModel: string;
+            models: components["schemas"]["ExecutionpolicyModel"][];
+            policy: components["schemas"]["ExecutionpolicyPolicy"];
+            provider: string;
+            text: string;
         };
         ExitAgentResponse: {
             ok: boolean;
@@ -47373,6 +47463,117 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resolveExecutionPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExecutionpolicyRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionpolicyResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resolveExecutionRoute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExecutionpolicyRouteRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionpolicyRoute"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

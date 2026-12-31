@@ -25075,6 +25075,86 @@ paths:
         Cua Driver
       tags:
       - settings
+  /api/v1/settings/execution-policy:
+    post:
+      operationId: resolveExecutionPolicy
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionpolicyRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionpolicyResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Migrate, resolve or update local team execution locks
+      tags:
+      - settings
+  /api/v1/settings/execution-route:
+    post:
+      operationId: resolveExecutionRoute
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionpolicyRouteRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionpolicyRoute'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Resolve team model and reasoning from an observed native catalog
+      tags:
+      - settings
   /api/v1/settings/harness-defaults/{agent}:
     patch:
       operationId: updateHarnessDefault
@@ -35972,6 +36052,154 @@ components:
       - outputNanos
       - coverage
       - providerAttribution
+      type: object
+    ExecutionpolicyEdit:
+      properties:
+        policy:
+          $ref: '#/components/schemas/ExecutionpolicyPolicy'
+        revision:
+          type: string
+        scope:
+          type: string
+      required:
+      - scope
+      - policy
+      - revision
+      type: object
+    ExecutionpolicyLayers:
+      properties:
+        member:
+          $ref: '#/components/schemas/ExecutionpolicyPolicy'
+        project:
+          $ref: '#/components/schemas/ExecutionpolicyPolicy'
+        workforce:
+          $ref: '#/components/schemas/ExecutionpolicyPolicy'
+      required:
+      - workforce
+      - member
+      - project
+      type: object
+    ExecutionpolicyMigrationPresence:
+      properties:
+        member:
+          type: boolean
+        project:
+          type: boolean
+        workforce:
+          type: boolean
+      required:
+      - workforce
+      - member
+      - project
+      type: object
+    ExecutionpolicyModel:
+      properties:
+        default:
+          type: boolean
+        defaultEffort:
+          type: string
+        efforts:
+          items:
+            type: string
+          type: array
+        id:
+          type: string
+      required:
+      - id
+      - default
+      type: object
+    ExecutionpolicyModelLock:
+      properties:
+        id:
+          type: string
+        provider:
+          type: string
+      required:
+      - provider
+      - id
+      type: object
+    ExecutionpolicyPolicy:
+      properties:
+        effort:
+          type:
+          - "null"
+          - string
+        model:
+          $ref: '#/components/schemas/ExecutionpolicyModelLock'
+        provider:
+          type:
+          - "null"
+          - string
+      type: object
+    ExecutionpolicyRequest:
+      properties:
+        edit:
+          $ref: '#/components/schemas/ExecutionpolicyEdit'
+        legacy:
+          $ref: '#/components/schemas/ExecutionpolicyLayers'
+        legacyPresent:
+          $ref: '#/components/schemas/ExecutionpolicyMigrationPresence'
+        memberId:
+          type: string
+        message:
+          $ref: '#/components/schemas/ExecutionpolicyPolicy'
+        projectId:
+          type: string
+      required:
+      - projectId
+      - memberId
+      - legacy
+      - legacyPresent
+      - message
+      type: object
+    ExecutionpolicyResponse:
+      properties:
+        conflict:
+          type: boolean
+        effective:
+          $ref: '#/components/schemas/ExecutionpolicyPolicy'
+        layers:
+          $ref: '#/components/schemas/ExecutionpolicyLayers'
+        revision:
+          type: string
+      required:
+      - revision
+      - layers
+      - effective
+      - conflict
+      type: object
+    ExecutionpolicyRoute:
+      properties:
+        complexity:
+          type: string
+        effort:
+          type: string
+        model:
+          type: string
+      required:
+      - model
+      - complexity
+      type: object
+    ExecutionpolicyRouteRequest:
+      properties:
+        currentModel:
+          type: string
+        models:
+          items:
+            $ref: '#/components/schemas/ExecutionpolicyModel'
+          type: array
+        policy:
+          $ref: '#/components/schemas/ExecutionpolicyPolicy'
+        provider:
+          type: string
+        text:
+          type: string
+      required:
+      - provider
+      - text
+      - models
+      - currentModel
+      - policy
       type: object
     ExitAgentResponse:
       properties:

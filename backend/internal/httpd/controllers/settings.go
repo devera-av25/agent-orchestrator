@@ -65,6 +65,8 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Post("/settings/api-providers/disable", c.disableAPIProvider)
 	r.Get("/settings/workforce", c.workforce)
 	r.Put("/settings/workforce", c.workforce)
+	r.Post("/settings/execution-policy", c.executionPolicy)
+	r.Post("/settings/execution-route", c.executionRoute)
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
 	r.Patch("/settings/skill-sharing", c.setSkillSharing)

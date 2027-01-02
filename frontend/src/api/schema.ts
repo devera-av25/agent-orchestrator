@@ -9907,8 +9907,10 @@ export interface components {
             implement: boolean;
             parallel?: boolean;
             participants?: string[];
+            reviewVerdict?: string;
             reviewer: string;
             stage: number;
+            stages?: components["schemas"]["ChatTeamWorkflowStage"][];
             state: string;
             turnIds: string[];
         };
@@ -9921,6 +9923,16 @@ export interface components {
             parallel?: boolean;
             participants?: string[];
             reviewer: string;
+        };
+        ChatTeamWorkflowStage: {
+            harness: string;
+            memberId: string;
+            model?: string;
+            reasoningEffort?: string;
+            resultBytes?: number;
+            sessionId: string;
+            state: string;
+            turnId?: string;
         };
         CheckCloudAccessRequest: {
             origin: components["schemas"]["CloudSpawnOrigin"];

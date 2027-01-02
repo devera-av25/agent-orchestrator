@@ -111,3 +111,24 @@ it.each(["completed","running"])("keeps the %s inline workflow details behind a 
  expect(mocks.post).not.toHaveBeenCalled();
  view.unmount();qc.clear();
 });
+
+it("uses persisted stage outcomes rather than current native session status", async () => {
+ const project = {id:"ledger",name:"ledger",kind:"single_repo",path:"/tmp/ledger",repo:"example/ledger",defaultBranch:"main",folderMissing:false,config:{teamMembers:[{id:"a",name:"Architect",role:"Plan"},{id:"b",name:"QA",role:"Review"}]}} as components["schemas"]["Project"];
+ mocks.get.mockReset(); mocks.post.mockReset();
+ mocks.get.mockImplementation(async route=>{
+  if(route.endsWith("/team-workflow"))return {data:{
+   id:"run",state:"completed",stage:2,architect:"a1",developer:"b1",reviewer:"b1",participants:["a1","b1"],turnIds:["t1","t2"],reviewVerdict:"fail",
+   stages:[{sessionId:"a1",memberId:"a",harness:"codex",state:"completed",turnId:"t1",model:"recorded-model",reasoningEffort:"high"},{sessionId:"b1",memberId:"b",harness:"codex",state:"completed",turnId:"t2"}]
+  }};
+  if(route.endsWith("/workforce"))return {data:{members:[],revision:"r"}};
+  return {data:{accounts:[]}};
+ });
+ const qc=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={qc}><ProjectTeamWorkflow project={project} sessions={[]} inline planning={false}/></QueryClientProvider>);
+ fireEvent.click(await screen.findByRole("button",{name:"Workflow: completed · stage 2/2"}));
+ expect(await screen.findByText("Advisory review: fail (no automatic approval)")).toBeVisible();
+ expect(screen.getByText("Architect · codex · recorded-model · high")).toBeVisible();
+ expect(screen.getAllByText("Completed")).toHaveLength(2);
+ expect(mocks.post).not.toHaveBeenCalled();
+ view.unmount();qc.clear();
+});

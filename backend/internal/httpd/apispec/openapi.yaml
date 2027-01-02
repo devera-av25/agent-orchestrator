@@ -30043,10 +30043,16 @@ components:
           items:
             type: string
           type: array
+        reviewVerdict:
+          type: string
         reviewer:
           type: string
         stage:
           type: integer
+        stages:
+          items:
+            $ref: '#/components/schemas/ChatTeamWorkflowStage'
+          type: array
         state:
           type: string
         turnIds:
@@ -30091,6 +30097,30 @@ components:
       - reviewer
       - goal
       - implement
+      type: object
+    ChatTeamWorkflowStage:
+      properties:
+        harness:
+          type: string
+        memberId:
+          type: string
+        model:
+          type: string
+        reasoningEffort:
+          type: string
+        resultBytes:
+          type: integer
+        sessionId:
+          type: string
+        state:
+          type: string
+        turnId:
+          type: string
+      required:
+      - sessionId
+      - memberId
+      - harness
+      - state
       type: object
     CheckCloudAccessRequest:
       properties:

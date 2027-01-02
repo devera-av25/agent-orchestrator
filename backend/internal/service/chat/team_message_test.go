@@ -159,7 +159,10 @@ func TestTeamWorkflowFlexibleNativeTurns(t *testing.T) {
 		t.Run(fmt.Sprint(count), func(t *testing.T) { teamWorkflowNativeTurns(t, true, domain.HarnessCodex, count) })
 	}
 }
-func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domain.AgentHarness, count int) {
+func TestTeamWorkflowParallelBlockedBeforeSynthesis(t *testing.T) {
+	teamWorkflowNativeTurns(t, true, domain.HarnessCodex, 3, true)
+}
+func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domain.AgentHarness, count int, blockParallel ...bool) {
 	ctx := t.Context()
 	st := openStore(t)
 	dataDir := t.TempDir()
@@ -275,6 +278,17 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domai
 		if len(providers[ids[count-1]].sentTexts()) != 0 {
 			t.Fatal("premature synthesis")
 		}
+		if len(blockParallel) > 0 && blockParallel[0] {
+			providers[ids[1]].emit(ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "provider-turn-1", ProviderItemID: "assistant-1", Text: "Cannot complete\nTEAM_HANDOFF_BLOCKED"}, ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+			waitFor(func() bool {
+				run, err := svc.TeamWorkflow(ctx, testProject)
+				return err == nil && run.State == "blocked" && run.Stages[1].State == "blocked" && run.Stages[0].State == "dispatched" && run.Stages[2].State == "waiting"
+			})
+			if len(providers[ids[2]].sentTexts()) != 0 {
+				t.Fatal("synthesis dispatched despite missing handoff")
+			}
+			return
+		}
 	}
 	for i, id := range ids {
 		p := providers[id]
@@ -287,10 +301,13 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domai
 		if i > 0 && !(parallel && i < count-1) && !strings.Contains(p.sentTexts()[0], fmt.Sprintf("result-%d", i-1)) {
 			t.Fatalf("previous result not forwarded: %s", p.sentTexts()[0])
 		}
-		if parallel && i == count-1 && !strings.Contains(p.sentTexts()[0], "result-0") {
+		if i == count-1 && !strings.Contains(p.sentTexts()[0], "result-0") {
 			t.Fatal("missing Architect result")
 		}
 		text := fmt.Sprintf("result-%d\nTEAM_HANDOFF_READY", i)
+		if i == count-1 {
+			text = fmt.Sprintf("result-%d\nTEAM_REVIEW: PASS", i)
+		}
 		p.emit(ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "provider-turn-1", ProviderItemID: "assistant-1", Text: text}, ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
 	}
 	waitFor(func() bool {
@@ -304,8 +321,13 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domai
 	}
 	restarted := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, DataDir: dataDir, Log: slog.New(slog.DiscardHandler)})
 	run, err := restarted.TeamWorkflow(ctx, testProject)
-	if err != nil || run.State != "completed" || len(run.TurnIDs) != count {
+	if err != nil || run.State != "completed" || len(run.TurnIDs) != count || run.ReviewVerdict != "pass" || len(run.Stages) != count {
 		t.Fatalf("state after restart: %+v, %v", run, err)
+	}
+	for i, stage := range run.Stages {
+		if stage.State != "completed" || stage.TurnID != run.TurnIDs[i] || stage.SessionID != ids[i] || stage.MemberID != members[i].ID || stage.ResultBytes == 0 {
+			t.Fatalf("incorrect persistent stage: %+v", stage)
+		}
 	}
 }
 

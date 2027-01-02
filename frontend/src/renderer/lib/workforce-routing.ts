@@ -31,9 +31,11 @@ export function recommendRecipient(draft: string, candidates: Candidate[], previ
 	if (!text) return;
 	// An explicit full mention anywhere is authoritative; multiple mentions
 	// are ambiguous rather than a broadcast.
-	const mentions = candidates.filter(c => text.toLowerCase().includes("@" + c.member.name.toLowerCase()) &&
-		!candidates.some(other => other !== c && other.member.name.toLowerCase().startsWith(c.member.name.toLowerCase()) && text.toLowerCase().includes("@" + other.member.name.toLowerCase())));
-	if (mentions.length === 1) return mentions[0];
+	const mentions = candidates.filter(c => {
+  const escaped=c.member.name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+  return new RegExp("(?:^|\\s)@"+escaped+"(?=$|[\\s.,:;!?])","iu").test(text);
+ }).filter(c => !candidates.some(other => other !== c && other.member.name.toLowerCase().startsWith(c.member.name.toLowerCase()+" ") && text.toLowerCase().includes("@"+other.member.name.toLowerCase())));
+	if (mentions.length === 1 && (text.match(/(?:^|\s)@\S/g)??[]).length===1) return mentions[0];
 	if (mentions.length || /@\S/.test(text)) return;
 	if (/^(?:continue|go ahead|proceed|yes|no|thanks|what about|can you explain|tell me more|do that)\b/i.test(text)) {
 		const prior = candidates.find(c => c.sessionId === previous);
@@ -46,7 +48,12 @@ export function recommendRecipient(draft: string, candidates: Candidate[], previ
 	const [role] = chosen[0];
 	const matching = candidates.filter(c => c.member.name.toLowerCase() === ("AI " + role).toLowerCase() || c.member.role.toLowerCase() === role.toLowerCase());
 	// Existing project identities are preferred over global templates.
-	return matching.find(c => c.sessionId) ?? (matching.length === 1 ? matching[0] : undefined);
+	return uniquePreferred(matching);
+}
+
+function uniquePreferred(matches: Candidate[]): Candidate | undefined {
+ const active = matches.filter(c=>Boolean(c.sessionId));
+ return active.length===1 ? active[0] : active.length===0 && matches.length===1 ? matches[0] : undefined;
 }
 
 export type TeamProvider = "codex" | "claude" | "agy";
@@ -86,7 +93,7 @@ export function recommendWorkflowParticipants(candidates: Candidate[]) {
 }
 
 /** Stage roles are flexible; keep the existing bounded three-turn protocol. */
-export function recommendWorkflowTeam(goal: string, candidates: Candidate[]) {
+export function recommendWorkflowTeam(goal: string, candidates: Candidate[], implement = false) {
 	const used = new Set<string>();
 	const pick = (roles: string[]) => {
 		for (const role of roles) {
@@ -95,7 +102,8 @@ export function recommendWorkflowTeam(goal: string, candidates: Candidate[]) {
 				c.member.name.toLowerCase() === role.toLowerCase() ||
 				c.member.role.toLowerCase() === role.toLowerCase()));
 			if (!matches.length) continue;
-			const candidate = matches.find(c => c.sessionId) ?? matches[0];
+			const candidate = uniquePreferred(matches);
+   if (!candidate) return "";
 			used.add(candidate.member.id);
 			return candidate.sessionId ?? "member:" + candidate.member.id;
 		}
@@ -104,7 +112,7 @@ export function recommendWorkflowTeam(goal: string, candidates: Candidate[]) {
 	const specialist = specialties.filter(([role, pattern]) =>
 		!["Architect", "Developer", "Tech Lead", "QA Engineer", "Code Reviewer"].includes(role) && pattern.test(goal)).map(([role]) => role);
 	return [
-		pick([...specialist.filter(role => /Designer|Researcher/.test(role)), ...specialist, "Architect", "Tech Lead"]),
+		pick(implement ? ["Architect","Tech Lead",...specialist] : [...specialist.filter(role => /Designer|Researcher/.test(role)), ...specialist, "Architect", "Tech Lead"]),
 		pick([...specialist.filter(role => /Engineer|Developer/.test(role)), "Developer", "Backend Developer", "Frontend Developer"]),
 		pick(["QA Engineer", "Code Reviewer"]),
 	] as const;
@@ -123,7 +131,8 @@ export function recommendCollaborationTeam(goal: string, candidates: Candidate[]
   for (const role of roles) {
    const matches = candidates.filter(c => !used.has(c.member.id) &&
     [c.member.name.toLowerCase(),c.member.role.toLowerCase()].some(name=>name===role.toLowerCase()||name===("AI "+role).toLowerCase()));
-   const candidate = matches.find(c=>c.sessionId) ?? matches[0];
+   const candidate = uniquePreferred(matches);
+   if (matches.length && !candidate) return "";
    if (candidate) {
     used.add(candidate.member.id);
     return candidate.sessionId ?? "member:"+candidate.member.id;
@@ -132,7 +141,7 @@ export function recommendCollaborationTeam(goal: string, candidates: Candidate[]
   return "";
  };
  const roles = specialties.filter(([role, pattern])=>!["Developer","QA Engineer","Code Reviewer","Tech Lead","Architect"].includes(role)&&pattern.test(goal)).map(([role])=>role);
- const team = [pick([...roles,"Architect","Tech Lead","Developer"])];
+ const team = [pick(implement ? ["Architect","Tech Lead","Developer"] : [...roles,"Architect","Tech Lead","Developer"])];
  if (implement) team.push(pick([...roles.filter(role=>/Engineer|Developer/.test(role)),"Developer","Backend Developer","Frontend Developer"]));
  for (const role of roles) {
   if(team.length>=5) break;

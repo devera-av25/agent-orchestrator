@@ -32,7 +32,7 @@ export function ProjectTeamWorkflow({ project, sessions, initialGoal = "", inlin
 	const identities = [...roster.filter(m=>!m.archived), ...(workforce.data?.members ?? []).filter(m=>!m.archived && !roster.some(r=>r.id===m.id || r.name.toLowerCase()===m.name.toLowerCase()))];
 	const active = sessions.filter(s=>workflowSessionEligible(s,project.id,true) && identities.some(m=>m.id===s.teamMemberId));
 	const candidates = identities.map(member=>({member,sessionId:active.find(s=>s.teamMemberId===member.id && s.harness==="codex")?.id}));
- const recommended = inline ? recommendCollaborationTeam(initialGoal,candidates,implement) : [...recommendWorkflowTeam(goal,candidates)];
+ const recommended = inline ? recommendCollaborationTeam(initialGoal,candidates,implement) : [...recommendWorkflowTeam(goal,candidates,implement)];
  const values = overrides ?? recommended;
  const task = inline ? initialGoal : goal;
 	const [architect] = values;
@@ -157,10 +157,18 @@ export function ProjectTeamWorkflow({ project, sessions, initialGoal = "", inlin
 		</div>;
 	};
 	const current: Run | undefined = status.data?.state !== "idle" ? status.data : undefined;
-	const runDetails = current ? <>
+	const observedState = (state: string) => t(({
+  waiting:"team.workflowWaiting",dispatching:"team.workflowDispatching",dispatched:"team.workflowDispatched",
+  completed:"team.workflowDone",blocked:"team.workflowBlockedStage",unverified:"team.workflowUnverifiedStage"
+ } as Record<string,string>)[state] ?? "team.workflowUnverifiedStage");
+ const runDetails = current ? <>
 		<p className="text-muted-foreground">{current.detail}</p>
 			<p className="text-muted-foreground">{t("team.workflowTurns", { count: current.turnIds.length })}</p>
-   {(current.participants??[current.architect,current.developer,current.reviewer]).map((id,i)=>{const session=active.find(s=>s.id===id);return <div key={id} className="flex flex-wrap justify-between gap-2"><span>{members.get(session?.teamMemberId??"")??id} · {session?.harness??t("team.usageUnknown")}</span><span>{current.state==="completed"?t("team.workflowDone"):current.turnIds[i]?session?.displayStatus??t("team.workflowDispatched"):t("team.workflowWaiting")}</span></div>;})}
+   {current.reviewVerdict?<p className="font-medium">{t("team.workflowAdvisoryReview",{verdict:current.reviewVerdict})}</p>:null}
+   {current.stages?.length ? current.stages.map(stage=><div key={stage.sessionId} className="flex flex-wrap justify-between gap-2">
+    <span>{members.get(stage.memberId)??stage.memberId} · {stage.harness}{stage.model?" · "+stage.model:""}{stage.reasoningEffort?" · "+stage.reasoningEffort:""}</span>
+    <span>{observedState(stage.state)}</span>
+   </div>) : (current.participants??[current.architect,current.developer,current.reviewer]).map((id,i)=>{const session=active.find(s=>s.id===id);return <div key={id} className="flex flex-wrap justify-between gap-2"><span>{members.get(session?.teamMemberId??"")??id} · {session?.harness??t("team.usageUnknown")}</span><span>{current.state==="completed"?t("team.workflowDone"):current.turnIds[i]?t("team.workflowDispatched"):t("team.workflowWaiting")}</span></div>;})}
 	</> : null;
 	const content = <>
   {planning ? <>

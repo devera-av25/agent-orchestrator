@@ -17,6 +17,10 @@ describe("local workforce routing",()=>{
 		expect(recommendRecipient("Review security and database",candidates)).toBeUndefined();
 		expect(recommendRecipient("@AI Developer @AI Architect",candidates)).toBeUndefined();
 		expect(recommendRecipient("@Unknown fix the bug",candidates)).toBeUndefined();
+  expect(recommendRecipient("@AI DeveloperPlus fix the bug",candidates)).toBeUndefined();
+  expect(recommendRecipient("@AI Developer @Unknown fix the bug",candidates)).toBeUndefined();
+  const duplicate=[...candidates,{member:{id:"other",name:"Other Developer",role:"Developer"},sessionId:"other"}];
+  expect(recommendRecipient("Implement a feature",duplicate)).toBeUndefined();
 	});
 	it("recommends distinct existing participants, never invents a missing or ambiguous role",()=>{
   expect(recommendWorkflowParticipants(candidates)).toEqual({architect:"0",developer:"1",reviewer:"2"});
@@ -28,7 +32,7 @@ describe("local workforce routing",()=>{
   expect(collaborationRecommended("@AI Developer review database security")).toBe(false);
   expect(recommendCollaborationTeam("Review database",candidates)).toEqual(["member:3","2"]);
   expect(recommendCollaborationTeam("Review database security and frontend React",candidates)).toEqual(["member:5","member:3","member:4","2"]);
-  expect(recommendCollaborationTeam("Implement database fix",candidates,true)).toEqual(["member:3","1","2"]);
+  expect(recommendCollaborationTeam("Implement database fix",candidates,true)).toEqual(["0","member:3","2"]);
  });
  it("excludes API keys, metered, and unverified accounts",()=>{
 		const account={provider:"codex",kind:"subscription",loggedIn:true,signedIn:true} as components["schemas"]["AgentAccountResponse"];

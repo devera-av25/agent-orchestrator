@@ -1960,6 +1960,21 @@ func (s *Service) Send(
 		if prior, found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
 			return prior, err
 		}
+		scope, member, err := s.teamAdmissionScope(ctx, record)
+		if err != nil {
+			return domain.ConversationTurn{}, err
+		}
+		release, err := teamidentity.AcquireAdmission(ctx, s.dataDir, scope, member)
+		if err != nil {
+			return domain.ConversationTurn{}, err
+		}
+		defer release()
+		if prior, found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
+			return prior, err
+		}
+		if err := s.checkDirectAdmission(scope, member); err != nil {
+			return domain.ConversationTurn{}, err
+		}
 		msg, err = s.resolveTeamContinuity(ctx, record, msg)
 		if err != nil {
 			return domain.ConversationTurn{}, err

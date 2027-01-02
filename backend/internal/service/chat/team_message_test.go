@@ -71,6 +71,20 @@ func TestTeamMessageNativeReceipt(t *testing.T) {
 	if err := endpoints.Delete("codex"); err != nil {
 		t.Fatal(err)
 	}
+	if err := h.svc.CheckNativeAdmission(ctx, testProject, memberID); err != nil {
+		t.Fatal("idle native session blocked", err)
+	}
+	unlock, err := teamidentity.AcquireAdmission(ctx, h.rendersDir, teamidentity.ProjectScope(project.ID, project.Path), memberID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	_, waitErr := h.svc.Send(waitCtx, testSession, msg)
+	cancel()
+	unlock()
+	if waitErr == nil || len(h.conv.sentTexts()) != 0 {
+		t.Fatal("native send bypassed direct admission gate", waitErr)
+	}
 	turn, err := h.svc.Send(ctx, testSession, msg)
 	if err != nil || turn.ID == "" {
 		t.Fatalf("send: %v, %s", err, turn.ID)
@@ -82,10 +96,19 @@ func TestTeamMessageNativeReceipt(t *testing.T) {
 	if len(h.conv.sentTexts()) != 1 {
 		t.Fatal("expected exactly one native provider send")
 	}
+	if err := h.svc.CheckNativeAdmission(ctx, testProject, memberID); !errors.Is(err, teamidentity.ErrTransportBusy) {
+		t.Fatal("running native turn did not block direct admission", err)
+	}
+	if err := h.svc.CheckNativeAdmission(ctx, testProject, "independent"); err != nil {
+		t.Fatal("unrelated member blocked", err)
+	}
 	queued := ports.ChatUserMessage{Text: "Queued team follow-up", Origin: domain.MessageOriginHuman, ClientMessageID: teamidentity.DirectPrefix + memberID}
 	q, err := h.svc.Send(ctx, testSession, queued)
 	if err != nil || q.State != domain.TurnStateQueued {
 		t.Fatalf("busy queue: %+v %v", q, err)
+	}
+	if err := h.svc.CheckNativeAdmission(ctx, testProject, memberID); !errors.Is(err, teamidentity.ErrTransportBusy) {
+		t.Fatal("queued native turn did not block direct admission", err)
 	}
 	q2, err := h.svc.Send(ctx, testSession, queued)
 	if err != nil || q2.ID != q.ID || len(h.conv.sentTexts()) != 1 {
@@ -364,6 +387,9 @@ func TestTeamContinuityNativeDispatch(t *testing.T) {
 			t.Fatal("native source did not settle", err)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	if err := h.svc.CheckNativeAdmission(ctx, testProject, member); err != nil {
+		t.Fatal("settled native turn still blocked", err)
 	}
 	if _, err := h.svc.NativeContinuity(ctx, "other", member, ref); !errors.Is(err, teamidentity.ErrContinuity) {
 		t.Fatal("foreign project", err)

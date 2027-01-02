@@ -442,6 +442,22 @@ func TestDirectLifecycleSerializesProjectMemberAndReplaysReceipt(t *testing.T) {
 	}
 	identity := Identity{ID: "qa", Name: "QA"}
 	req := Request{ID: "one", MemberID: identity.ID, Text: "hold", AllowMetered: true}
+	// Native admission is checked before a new direct reservation or provider call.
+	s.SetNativeAdmission(func(context.Context, string) error { return teamidentity.ErrTransportBusy })
+	if _, err := s.Run(ctx, "project", identity, req); !errors.Is(err, teamidentity.ErrTransportBusy) {
+		t.Fatal("native work must block direct admission", err)
+	}
+	if history, err := s.History("project"); err != nil || len(history.Receipts) != 0 || calls.Load() != 0 {
+		t.Fatal("refusal created a reservation or dispatched", history, err)
+	}
+	s.SetNativeAdmission(func(context.Context, string) error { return teamidentity.ErrAdmissionUnavailable })
+	if _, err := s.Run(ctx, "project", identity, req); !errors.Is(err, teamidentity.ErrAdmissionUnavailable) {
+		t.Fatal("unverifiable native readiness must fail closed", err)
+	}
+	if history, err := s.History("project"); err != nil || len(history.Receipts) != 0 || calls.Load() != 0 {
+		t.Fatal("unverifiable readiness created a reservation or dispatched", history, err)
+	}
+	s.SetNativeAdmission(nil)
 	type result struct {
 		receipt Receipt
 		err     error
@@ -460,6 +476,19 @@ func TestDirectLifecycleSerializesProjectMemberAndReplaysReceipt(t *testing.T) {
 	// profile's active lease must be visible across store instances.
 	other := New(s.dir)
 	other.client.Transport = s.client.Transport
+	leaseCtx, stop := context.WithTimeout(ctx, time.Second)
+	defer stop()
+	unlock, err := teamidentity.AcquireAdmission(leaseCtx, s.dir, "project", identity.ID)
+	if err != nil {
+		t.Fatal("gate held during provider I/O", err)
+	}
+	if !other.HasActiveTurn("project", identity.ID) || other.HasActiveTurn("another", identity.ID) || other.HasActiveTurn("project", "dev") {
+		unlock()
+		t.Fatal("active ownership was not correctly scoped")
+	}
+	unlock()
+	other.SetNativeAdmission(func(context.Context, string) error { return teamidentity.ErrTransportBusy })
+
 	history, err := other.History("project")
 	if err != nil || len(history.Receipts) != 1 || history.Receipts[0].Status != "pending" || history.Receipts[0].ReservedMicros <= 0 {
 		t.Fatal("live reservation missing", history, err)
@@ -480,6 +509,7 @@ func TestDirectLifecycleSerializesProjectMemberAndReplaysReceipt(t *testing.T) {
 	if h, err := other.History("project"); err != nil || len(h.Receipts) != 1 {
 		t.Fatal("busy refusal created a receipt", h, err)
 	}
+	other.SetNativeAdmission(nil)
 	// The same global identity in another project and an independent
 	// identity in this project must remain eligible for parallel work.
 	if r, err := other.Run(ctx, "another", identity, next); err != nil || r.Status != "completed" {
@@ -499,6 +529,9 @@ func TestDirectLifecycleSerializesProjectMemberAndReplaysReceipt(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("fixture did not finish")
+	}
+	if other.HasActiveTurn("project", identity.ID) {
+		t.Fatal("active owner not cleared")
 	}
 	if r, err := other.Run(ctx, "project", identity, req); err != nil || r.Status != "completed" || calls.Load() != 3 {
 		t.Fatal("completed replay must not dispatch", r, err, calls.Load())

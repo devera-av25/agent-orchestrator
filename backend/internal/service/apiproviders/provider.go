@@ -125,6 +125,7 @@ type Store struct {
 	client           *http.Client
 	now              func() time.Time
 	nativeContinuity func(context.Context, string, teamidentity.ContinuityReference) ([]teamidentity.ContinuityExchange, error)
+	nativeAdmission  func(context.Context, string) error
 }
 
 func New(dir string) *Store {
@@ -500,6 +501,11 @@ func (s *Store) RunWithRepository(ctx context.Context, project string, identity 
 	if !req.AllowMetered || !idPattern.MatchString(req.ID) || !idPattern.MatchString(project) || identity.ID != req.MemberID || !idPattern.MatchString(identity.ID) || req.Text == "" || len(req.Text) > 8000 || len(identity.Instructions) > 4000 {
 		return Receipt{}, ErrInvalid
 	}
+	release, err := teamidentity.AcquireAdmission(ctx, s.dir, project, identity.ID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	defer release()
 	mu.Lock()
 	st, err := s.read()
 	if err != nil {
@@ -520,6 +526,12 @@ func (s *Store) RunWithRepository(ctx context.Context, project string, identity 
 	if activeTurns[scope] != "" {
 		mu.Unlock()
 		return Receipt{}, ErrBusy
+	}
+	if s.nativeAdmission != nil {
+		if err := s.nativeAdmission(ctx, identity.ID); err != nil {
+			mu.Unlock()
+			return Receipt{}, err
+		}
 	}
 	grant, grantErr := parseRepoGrant(req.Text)
 	if grantErr != nil {
@@ -698,6 +710,7 @@ func (s *Store) RunWithRepository(ctx context.Context, project string, identity 
 	}
 	activeTurns[scope] = r.ID
 	mu.Unlock()
+	release()
 	defer func() {
 		mu.Lock()
 		delete(activeTurns, scope)

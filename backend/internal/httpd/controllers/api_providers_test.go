@@ -93,3 +93,22 @@ func TestTeamContinuityHTTPError(t *testing.T) {
 		}
 	}
 }
+
+func TestTeamTransportAdmissionHTTPError(t *testing.T) {
+	for _, write := range []func(http.ResponseWriter, *http.Request, error){apiProviderError, writeConversationError} {
+		for _, tc := range []struct {
+			err   error
+			code  int
+			label string
+		}{
+			{teamidentity.ErrTransportBusy, http.StatusConflict, "TEAM_TRANSPORT_BUSY"},
+			{teamidentity.ErrAdmissionUnavailable, http.StatusServiceUnavailable, "TEAM_ADMISSION_UNAVAILABLE"},
+		} {
+			rec := httptest.NewRecorder()
+			write(rec, httptest.NewRequest(http.MethodPost, "/fixture", nil), tc.err)
+			if rec.Code != tc.code || !strings.Contains(rec.Body.String(), tc.label) {
+				t.Fatal(rec.Code, rec.Body.String())
+			}
+		}
+	}
+}

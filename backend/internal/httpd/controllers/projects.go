@@ -28,6 +28,7 @@ import (
 // projectsvc.Manager; nil keeps routes registered but returns OpenAPI-backed 501s.
 type TeamContinuityReader interface {
 	NativeContinuity(context.Context, domain.ProjectID, string, teamidentity.ContinuityReference) ([]teamidentity.ContinuityExchange, error)
+	CheckNativeAdmission(context.Context, domain.ProjectID, string) error
 }
 
 type ProjectsController struct {

@@ -41,6 +41,10 @@ func apiProviderError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code = http.StatusBadRequest, "API_PROVIDER_INVALID"
 	case errors.Is(err, apiproviders.ErrBudget):
 		status, code = http.StatusTooManyRequests, "API_PROVIDER_BUDGET"
+	case errors.Is(err, teamidentity.ErrTransportBusy):
+		status, code = http.StatusConflict, "TEAM_TRANSPORT_BUSY"
+	case errors.Is(err, teamidentity.ErrAdmissionUnavailable):
+		status, code = http.StatusServiceUnavailable, "TEAM_ADMISSION_UNAVAILABLE"
 	case errors.Is(err, teamidentity.ErrContinuity):
 		status, code = http.StatusConflict, "TEAM_CONTINUITY_UNAVAILABLE"
 	case errors.Is(err, apiproviders.ErrBusy):
@@ -60,6 +64,9 @@ func apiProviderError(w http.ResponseWriter, r *http.Request, err error) {
 		message = apiproviders.ErrConflict.Error()
 	case http.StatusBadGateway:
 		message = apiproviders.ErrProvider.Error()
+	}
+	if errors.Is(err, teamidentity.ErrTransportBusy) || errors.Is(err, teamidentity.ErrAdmissionUnavailable) {
+		message = err.Error()
 	}
 	if errors.Is(err, teamidentity.ErrContinuity) {
 		message = teamidentity.ErrContinuity.Error()
@@ -184,6 +191,12 @@ func (c *ProjectsController) apiTeamMessages(w http.ResponseWriter, r *http.Requ
 		}
 		reviewer = apiproviders.Identity{ID: review.ID, Name: review.Name, Role: review.Role, Instructions: review.Instructions}
 	}
+	store.SetNativeAdmission(func(ctx context.Context, member string) error {
+		if c.Continuity == nil {
+			return teamidentity.ErrAdmissionUnavailable
+		}
+		return c.Continuity.CheckNativeAdmission(ctx, p.ID, member)
+	})
 	if c.Continuity != nil {
 		store.SetNativeContinuity(func(ctx context.Context, member string, ref teamidentity.ContinuityReference) ([]teamidentity.ContinuityExchange, error) {
 			return c.Continuity.NativeContinuity(ctx, p.ID, member, ref)

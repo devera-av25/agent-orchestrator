@@ -50,3 +50,13 @@ func (s *Store) ReceiptContinuity(project, member string, ref teamidentity.Conti
 	}
 	return nil, teamidentity.ErrContinuity
 }
+
+func (s *Store) SetNativeAdmission(check func(context.Context, string) error) {
+	s.nativeAdmission = check
+}
+
+func (s *Store) HasActiveTurn(project, member string) bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return activeTurns[s.turnScope(project, member)] != ""
+}

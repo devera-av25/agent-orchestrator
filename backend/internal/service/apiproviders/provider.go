@@ -86,25 +86,26 @@ type Identity struct {
 	Instructions string
 }
 type Receipt struct {
-	ID                string `json:"id"`
-	ProjectID         string `json:"projectId"`
-	MemberID          string `json:"memberId"`
-	MemberName        string `json:"memberName"`
-	ProviderID        string `json:"providerId"`
-	ProviderName      string `json:"providerName"`
-	Model             string `json:"model"`
-	Effort            string `json:"effort"`
-	Text              string `json:"text"`
-	Response          string `json:"response"`
-	Status            string `json:"status"`
-	CreatedAt         string `json:"createdAt"`
-	ReservedMicros    int64  `json:"reservedMicros"`
-	EstimatedMicros   int64  `json:"estimatedMicros"`
-	InputTokens       int64  `json:"inputTokens"`
-	OutputTokens      int64  `json:"outputTokens"`
-	RequestedProvider string `json:"requestedProvider"`
-	RequestedModel    string `json:"requestedModel"`
-	RequestedEffort   string `json:"requestedEffort"`
+	ID                    string `json:"id"`
+	ProjectID             string `json:"projectId"`
+	MemberID              string `json:"memberId"`
+	MemberName            string `json:"memberName"`
+	ProviderID            string `json:"providerId"`
+	ProviderName          string `json:"providerName"`
+	Model                 string `json:"model"`
+	Effort                string `json:"effort"`
+	Text                  string `json:"text"`
+	Response              string `json:"response"`
+	Status                string `json:"status"`
+	CreatedAt             string `json:"createdAt"`
+	ReservedMicros        int64  `json:"reservedMicros"`
+	EstimatedMicros       int64  `json:"estimatedMicros"`
+	InputTokens           int64  `json:"inputTokens"`
+	OutputTokens          int64  `json:"outputTokens"`
+	RequestedProvider     string `json:"requestedProvider"`
+	RequestedModel        string `json:"requestedModel"`
+	RequestedEffort       string `json:"requestedEffort"`
+	RepositoryAuditSHA256 string `json:"repositoryAuditSha256,omitempty"`
 }
 type History struct {
 	Receipts []Receipt    `json:"receipts"`
@@ -554,7 +555,7 @@ func (s *Store) RunWithRepository(ctx context.Context, project string, identity 
 				priorGrant, _ := parseRepoGrant(previous.Text)
 				if priorGrant != nil && len(previous.Response) <= 64000 {
 					a, e := receiptAudit(previous)
-					if e != nil || a.Commit != snapshot.commit {
+					if e != nil || s.verifyReviewSource(previous, a, snapshot) != nil {
 						break
 					}
 					snapshot.reviewSource = a
@@ -575,10 +576,15 @@ func (s *Store) RunWithRepository(ctx context.Context, project string, identity 
 				continue
 			}
 			a, e := receiptAudit(previous)
-			if e != nil || a.Commit != snapshot.commit || a.Mode != "execute" {
+			if e != nil || a.Mode != "execute" || s.verifyReviewSource(previous, a, snapshot) != nil || snapshot.reviewSource.Mode != "read" || snapshot.reviewSource.ReviewReceipt != previous.ID || snapshot.reviewSource.ReviewGate != "changes" {
 				break
 			}
-			valid := true
+			valid := len(a.Checks) == len(grant.Checks)
+			for _, name := range grant.Checks {
+				if _, ok := a.Checks[name]; !ok {
+					valid = false
+				}
+			}
 			for name, content := range a.Proposals {
 				f := snapshot.files[name]
 				if f == nil || len(content) > repoFileBytes || strings.ContainsRune(content, 0) {
@@ -757,6 +763,9 @@ func (s *Store) RunWithRepository(ctx context.Context, project string, identity 
 	if callErr == nil && validReportedTokens(in, out) && in <= 10000000 && out <= 10000000 {
 		r.Status = "completed"
 		r.Response = strings.ReplaceAll(answer, chosen.APIKey, "[redacted]")
+		if snapshot != nil {
+			r.RepositoryAuditSHA256 = auditDigest(r.Response)
+		}
 	}
 	mu.Lock()
 	defer mu.Unlock()

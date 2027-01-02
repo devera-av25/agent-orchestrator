@@ -1,3 +1,4 @@
+import { UnifiedDiffRows } from "./chat/UnifiedDiffRows";
 import { apiRepositoryRequest, splitRepositoryResponse, repositoryLabels, type RepositoryOptions, type RepositoryMode } from "../lib/api-repository";
 import { useEffect, useRef, useState } from "react";
 import { useUiStore } from "../stores/ui-store";
@@ -556,11 +557,11 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 				{workspace ? <ChatLinkProvider sessionId={session.id} onFileOpen={(path, line) => { useUiStore.getState().requestWorkspaceFileOpen(session.id, path, undefined, undefined, line); openChat(session.id); }}>
 					<ChatMarkdown text={message.role === "user" ? originalTeamText(message.text) : message.text} inertImages linkPreviews={false} />
 				</ChatLinkProvider> : <p className="whitespace-pre-wrap break-words text-sm">{message.role === "user" ? originalTeamText(message.text) : message.text}</p>}
-			</div>})), ...apiRows.map(r=>{const result=splitRepositoryResponse(r.response??"");return {at:r.createdAt,node:<div key={"api:"+r.id} className="space-y-2 break-words text-sm">
+			</div>})), ...apiRows.map(r=>{const result=splitRepositoryResponse(r.response??"",r.status==="completed"?r.repositoryAuditSha256:undefined);return {at:r.createdAt,node:<div key={"api:"+r.id} className="space-y-2 break-words text-sm">
     <p className="text-xs text-muted-foreground">{t("team.you")} → @{r.memberName} · {new Date(r.createdAt).toLocaleString()}</p><p className="whitespace-pre-wrap">{r.text.startsWith("/repo ")?r.text.slice(r.text.indexOf("\n")+1):originalTeamText(r.text)}</p>{r.text!==originalTeamText(r.text)?<span className="text-xs text-muted-foreground">{t("team.handoffContext")}</span>:null}
     <p className="text-xs text-muted-foreground">{r.memberName} · {r.providerName} · {r.model} {r.effort} · API · {r.inputTokens+r.outputTokens} {t("team.apiTokens")} · {(r.status==="completed"?r.estimatedMicros:r.reservedMicros)>0 ? "$"+((r.status==="completed"?r.estimatedMicros:r.reservedMicros)/1000000).toFixed(6)+" "+t("team.apiEstimate") : t("team.apiUnknownCost")}</p>
     <p className="whitespace-pre-wrap">{r.status==="completed"?result.text:t(r.status==="pending"?"team.apiPending":"team.apiUncertain")}</p>
-    {result.audit?<details className="text-xs text-muted-foreground"><summary>{repoLabel("team.apiRepoAudit")} {result.gate??""}</summary><p className="break-all">{r.id}</p><pre className="whitespace-pre-wrap break-all">{result.audit}</pre></details>:null}
+    {result.audit?<details className="text-xs text-muted-foreground"><summary>{repoLabel("team.apiRepoAudit")} {result.gate??""}</summary><p className="break-all">{r.id}</p><pre className="whitespace-pre-wrap break-all">{result.audit}</pre>{result.patch?<><p className="font-medium text-foreground">Recorded Git diff (read-only)</p><UnifiedDiffRows text={result.patch}/></>:null}</details>:null}
    </div>}})].sort((a,b)=>a.at.localeCompare(b.at)).map(entry=>entry.node)}
    {rows.length === 0 && apiRows.length === 0 && workspace ? <p className="text-sm text-muted-foreground">{t("team.chatNoMessages")}</p> : null}
 		</div>

@@ -9202,6 +9202,7 @@ export interface components {
             projectId: string;
             providerId: string;
             providerName: string;
+            repositoryAuditSha256?: string;
             requestedEffort: string;
             requestedModel: string;
             requestedProvider: string;

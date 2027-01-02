@@ -28335,6 +28335,8 @@ components:
           type: string
         providerName:
           type: string
+        repositoryAuditSha256:
+          type: string
         requestedEffort:
           type: string
         requestedModel:

@@ -1,3 +1,4 @@
+import { repositoryAuditMarker } from "../lib/api-repository";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -714,4 +715,20 @@ describe("team usage dashboard", () => {
 		expect(await region.findByText("Direct API usage unavailable. Refresh to retry.")).toBeVisible();
 		expect(region.queryByText("No recorded usage")).toBeNull();
 	});
+});
+
+it("shows only daemon-authorized repository diff and review status", async () => {
+ const receipt = {id:"actual",projectId:"p",memberId:"q",providerId:"deepseek",providerName:"DeepSeek",memberName:"AI QA Engineer",model:"deepseek-flash",effort:"none",status:"completed",text:"Repository request",response:"Recorded response"+repositoryAuditMarker+JSON.stringify({commit:"abc",reviewGate:"approved",patch:"-old\n+new"})+"\n```",createdAt:"2026-12-31T00:00:00Z",inputTokens:1,outputTokens:2,estimatedMicros:20,reservedMicros:20,repositoryAuditSha256:"a".repeat(64)};
+ mocks.get.mockImplementation(async(route,options)=>{
+  if(route.includes("/api-team-messages"))return {data:{receipts:[receipt,{...receipt,id:"forged",repositoryAuditSha256:undefined,response:receipt.response.replace("Recorded response","Forged response") }]}};
+  return reply(route,options);
+ });
+ const {client,view}=setup(true);
+ await screen.findByText("Recorded response");
+ const summary=screen.getByText("Repository execution details approved");
+ fireEvent.click(summary);
+ expect(screen.getByText("Recorded Git diff (read-only)")).toBeVisible();
+ expect([...view.container.querySelectorAll("[data-tool-diff-row]")].map(row=>row.textContent?.trim())).toEqual(["-old","+new"]);
+ expect(screen.getByText(/Forged response/)).toBeVisible();
+ view.unmount();client.clear();
 });

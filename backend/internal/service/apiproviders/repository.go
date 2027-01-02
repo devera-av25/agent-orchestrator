@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -100,12 +99,7 @@ type repoSnapshot struct {
 // repository symlinks, run filters, hooks, submodules, or arbitrary commands.
 func repoGit(ctx context.Context, root string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
-	for _, e := range os.Environ() {
-		if !strings.HasPrefix(e, "GIT_") {
-			cmd.Env = append(cmd.Env, e)
-		}
-	}
-	cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_LITERAL_PATHSPECS=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1")
+	cmd.Env = workspaceEnv()
 	b, err := cmd.Output()
 	if err != nil || len(b) > repoContextBytes {
 		return "", ErrInvalid
@@ -343,6 +337,10 @@ func (s *Store) completeRepository(ctx context.Context, p storedProvider, model,
 					if strings.Contains(f.current, p.APIKey) {
 						return "", in, out, ErrInvalid
 					}
+				}
+				// Native Git produces a bounded, read-only review patch.
+				if patch, e := repoGit(ctx, snap.workspace, "diff", "--no-ext-diff", "--no-textconv", "--"); e == nil && len(patch) <= 12000 && !strings.Contains(patch, p.APIKey) {
+					a.Patch = patch
 				}
 				a.Workspace, err = snap.publishWorkspace()
 				if err != nil {

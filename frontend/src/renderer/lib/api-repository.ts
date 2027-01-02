@@ -14,14 +14,14 @@ export function apiRepositoryRequest(task: string, options: RepositoryOptions): 
 }
 
 export const repositoryAuditMarker = "\n\nRepository execution (repository unchanged):\n\x60\x60\x60json\n";
-export function splitRepositoryResponse(response: string): {text: string; audit?: string; gate?: string; workspace?: string} {
+export function splitRepositoryResponse(response: string, authority?: string): {text: string; audit?: string; gate?: string; workspace?: string; patch?: string} {
   const index = response.lastIndexOf(repositoryAuditMarker);
-  if (index < 0 || !response.endsWith("\n\x60\x60\x60")) return {text: response};
+  if (!authority || !/^[a-f0-9]{64}$/.test(authority) || index < 0 || !response.endsWith("\n\x60\x60\x60")) return {text: response};
   const audit = response.slice(index + repositoryAuditMarker.length, -4);
   try {
     const value = JSON.parse(audit);
     if (!value || typeof value.commit !== "string") return {text:response};
-    return {text:response.slice(0,index), audit, gate:typeof value.reviewGate==="string"?value.reviewGate:undefined, workspace:typeof value.workspace==="string"?value.workspace:undefined};
+    return {text:response.slice(0,index), audit, gate:typeof value.reviewGate==="string"?value.reviewGate:undefined, workspace:typeof value.workspace==="string"?value.workspace:undefined, patch:typeof value.patch==="string"?value.patch:undefined};
   } catch { return {text:response}; }
 }
 

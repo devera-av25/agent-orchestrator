@@ -275,3 +275,67 @@ func TestRepositoryWorkflowDeepSeekReviewSnapshot(t *testing.T) {
 		t.Fatal("duplicate paid execution", err, calls)
 	}
 }
+
+func TestRepositoryAuditAuthorityAndWorkspaceTampering(t *testing.T) {
+	ctx := context.Background()
+	root := repoFixture(t)
+	calls := 0
+	s := repoStore(t, func(r *http.Request) (*http.Response, error) {
+		calls++
+		switch calls {
+		case 1:
+			return toolReply("write", "write_file", `{"path":"README.md","content":"changed\n"}`, ""), nil
+		case 2:
+			return finalReply(), nil
+		default:
+			t.Fatal("unexpected provider request after local rejection")
+			return nil, ErrProvider
+		}
+	})
+	req := repoReq("source", "dev", "execute")
+	req.Text = strings.Replace(req.Text, `"files"`, `"checks":["git-diff-check"],"files"`, 1)
+	r, err := s.RunWithRepository(ctx, "project", Identity{ID: "dev"}, req, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := receiptAudit(r)
+	if err != nil || !strings.Contains(a.Patch, "+changed") || !strings.Contains(a.Patch, "-fixture-value") {
+		t.Fatal(a, err)
+	}
+	forged := r
+	forged.RepositoryAuditSHA256 = ""
+	if _, err = receiptAudit(forged); err == nil {
+		t.Fatal("accepted provider-authored audit")
+	}
+	forged = r
+	forged.Response = strings.Replace(r.Response, "+changed", "+forged", 1)
+	if _, err = receiptAudit(forged); err == nil {
+		t.Fatal("accepted altered audit")
+	}
+	forged = r
+	forged.Text = repoReq("source", "dev", "read").Text
+	if _, err = receiptAudit(forged); err == nil {
+		t.Fatal("accepted mismatched grant")
+	}
+	review := repoReq("review", "qa", "read")
+	review.Text = strings.Replace(review.Text, `"files"`, `"reviewReceipt":"source","files"`, 1)
+	artifact := filepath.Join(s.dir, a.Workspace)
+	if err = os.WriteFile(filepath.Join(artifact, "README.md"), []byte("tampered\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.RunWithRepository(ctx, "project", Identity{ID: "qa"}, review, root); err == nil {
+		t.Fatal("reviewed modified workspace")
+	}
+	if err = os.WriteFile(filepath.Join(artifact, "README.md"), []byte("changed\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(artifact, "extra.txt"), []byte("unexpected"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.RunWithRepository(ctx, "project", Identity{ID: "qa"}, review, root); err == nil {
+		t.Fatal("reviewed unexpected workspace content")
+	}
+	if calls != 2 {
+		t.Fatal(calls)
+	}
+}

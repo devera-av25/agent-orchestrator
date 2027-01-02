@@ -12,6 +12,8 @@ describe("API repository permission composer", () => {
   it("does not carry execution permissions into read mode", () => expect(apiRepositoryRequest("Read",{mode:"read",paths:"a",python:true,reviewer:"qa"})).toBe('/repo {"mode":"read","files":["a"]}\nRead'));
   it("keeps audit expandable and preserves ordinary text", () => {
     expect(splitRepositoryResponse("ok")).toEqual({text:"ok"});
-    expect(splitRepositoryResponse("ok"+repositoryAuditMarker+'{"commit":"abc","reviewGate":"approved"}\n```')).toMatchObject({text:"ok",gate:"approved"});
+    const response="ok"+repositoryAuditMarker+'{"commit":"abc","reviewGate":"approved","patch":"+hello"}\n```';
+    expect(splitRepositoryResponse(response)).toEqual({text:response});
+    expect(splitRepositoryResponse(response,"a".repeat(64))).toMatchObject({text:"ok",gate:"approved",patch:"+hello"});
   });
 });

@@ -2,6 +2,7 @@ package apiproviders
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,20 +29,129 @@ type workspaceAudit struct {
 	BaseReceipt   string            `json:"baseReceipt,omitempty"`
 	Workspace     string            `json:"workspace,omitempty"`
 	Checks        map[string]string `json:"checks,omitempty"`
+	Patch         string            `json:"patch,omitempty"`
 	ReviewGate    string            `json:"reviewGate,omitempty"`
+}
+
+// Only the daemon can attach this digest to a completed repository receipt.
+func auditDigest(response string) string {
+	i := strings.LastIndex(response, workspaceAuditMarker)
+	if i < 0 {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(response[i:])))
 }
 
 func receiptAudit(r Receipt) (workspaceAudit, error) {
 	var a workspaceAudit
 	i := strings.LastIndex(r.Response, workspaceAuditMarker)
-	if i < 0 {
+	if i < 0 || r.Status != "completed" || r.RepositoryAuditSHA256 == "" || r.RepositoryAuditSHA256 != auditDigest(r.Response) {
 		return a, ErrInvalid
 	}
 	tail := r.Response[i+len(workspaceAuditMarker):]
 	if !strings.HasSuffix(tail, "\n```") || json.Unmarshal([]byte(strings.TrimSuffix(tail, "\n```")), &a) != nil || a.Commit == "" {
 		return a, ErrInvalid
 	}
+	g, err := parseRepoGrant(r.Text)
+	if err != nil || g == nil || g.Mode != a.Mode || g.ReviewReceipt != a.ReviewReceipt || g.BaseReceipt != a.BaseReceipt || len(g.Checks) != len(a.Checks) {
+		return a, ErrInvalid
+	}
+	for _, name := range g.Checks {
+		if !slices.Contains([]string{"passed", "failed", "blocked"}, a.Checks[name]) {
+			return a, ErrInvalid
+		}
+	}
+	for name, value := range a.Proposals {
+		if !slices.Contains(g.Files, name) || len(value) > repoFileBytes || strings.ContainsRune(value, 0) {
+			return a, ErrInvalid
+		}
+	}
 	return a, nil
+}
+
+// A source must have exactly the approved paths, and a published execution
+// must still contain the recorded bytes. Never execute Git in a mutable artifact.
+func (s *Store) verifyReviewSource(r Receipt, a workspaceAudit, snap *repoSnapshot) error {
+	g, err := parseRepoGrant(r.Text)
+	if err != nil || g == nil || len(g.Files) != len(snap.files) || a.Commit != snap.commit {
+		return ErrInvalid
+	}
+	for _, name := range g.Files {
+		if snap.files[name] == nil {
+			return ErrInvalid
+		}
+	}
+	if a.Mode != "execute" {
+		return nil
+	}
+	expected := filepath.Join("api-worktrees", r.ProjectID, r.ID)
+	if a.Workspace != expected {
+		return ErrInvalid
+	}
+	anchor, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return ErrInvalid
+	}
+	defer anchor.Close()
+	for _, name := range []string{"api-worktrees", filepath.Dir(expected), expected} {
+		info, e := anchor.Lstat(name)
+		if e != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+			return ErrInvalid
+		}
+	}
+	root, err := anchor.OpenRoot(expected)
+	if err != nil {
+		return ErrInvalid
+	}
+	defer root.Close()
+	// Reject added files, symlinks, and changed approved content. The Git
+	// directory is never interpreted here (review uses the recorded snapshot).
+	seen := map[string]bool{}
+	err = filepath.WalkDir(filepath.Join(s.dir, expected), func(p string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, e := filepath.Rel(filepath.Join(s.dir, expected), p)
+		if e != nil {
+			return e
+		}
+		if rel == "." {
+			return nil
+		}
+		if rel == ".git" && entry.IsDir() {
+			return filepath.SkipDir
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return ErrInvalid
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		name := filepath.ToSlash(rel)
+		f := snap.files[name]
+		if f == nil || !entry.Type().IsRegular() {
+			return ErrInvalid
+		}
+		want := f.original
+		if content, ok := a.Proposals[name]; ok {
+			want = content
+		}
+		file, e := root.Open(rel)
+		if e != nil {
+			return e
+		}
+		defer file.Close()
+		data, e := io.ReadAll(io.LimitReader(file, repoFileBytes+1))
+		if e != nil || string(data) != want {
+			return ErrInvalid
+		}
+		seen[name] = true
+		return nil
+	})
+	if err != nil || len(seen) != len(snap.files) {
+		return ErrInvalid
+	}
+	return nil
 }
 
 // reviewVerdict accepts only an explicit standalone verdict on the first
@@ -109,10 +220,10 @@ func approvedChecks(checks []string) bool {
 
 func (s *Store) makeWorkspace(ctx context.Context, project, id string, snap *repoSnapshot) error {
 	parent := filepath.Join(s.dir, "api-worktrees", project)
-	if err := os.MkdirAll(parent, 0700); err != nil {
-		return ErrUnavailable
-	}
 	for _, p := range []string{filepath.Join(s.dir, "api-worktrees"), parent} {
+		if err := os.Mkdir(p, 0700); err != nil && !os.IsExist(err) {
+			return ErrUnavailable
+		}
 		info, err := os.Lstat(p)
 		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 			return ErrUnavailable
@@ -165,7 +276,16 @@ func (s *repoSnapshot) writeWorkspace(name, content string) error {
 		return ErrInvalid
 	}
 	// Only the daemon writes these regular files; executable checks receive a read-only mount.
-	if err := os.WriteFile(filepath.Join(s.workspace, filepath.FromSlash(name)), []byte(content), 0600); err != nil {
+	root, err := os.OpenRoot(s.workspace)
+	if err != nil {
+		return ErrUnavailable
+	}
+	defer root.Close()
+	info, err := root.Lstat(filepath.FromSlash(name))
+	if err != nil || !info.Mode().IsRegular() {
+		return ErrUnavailable
+	}
+	if err := root.WriteFile(filepath.FromSlash(name), []byte(content), 0600); err != nil {
 		return ErrUnavailable
 	}
 	return nil

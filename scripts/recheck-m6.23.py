@@ -48,22 +48,16 @@ def run(revision, temp, note):
         note(binary, re.search(r"\d+\.\d+(?:\.\d+)?", version).group())
     note("sandbox-exec available", Path("/usr/bin/sandbox-exec").is_file())
     note("Running TestRepositorySandboxPython")
-    sandbox = gate["sandbox"]()
+    result = subprocess.run(["go", "test", "-count=1", "-v", "-run", "^TestRepositorySandboxPython$",
+                             "./internal/service/apiproviders"], cwd=root / "backend",
+                            env=runner.clean_env(), capture_output=True, text=True, timeout=600)
+    for line in result.stdout.splitlines():
+        if "OS sandbox unavailable (no unsandboxed fallback):" in line:
+            note("Sandbox diagnostic", line.split("fallback):", 1)[-1].strip())
+    sandbox = "FAIL" if result.returncode else "BLOCKED" if "--- SKIP: TestRepositorySandboxPython" in result.stdout else "PASS" if "--- PASS: TestRepositorySandboxPython" in result.stdout else "FAIL"
     note("Python sandbox", sandbox)
-    if sandbox == "BLOCKED":
-        source = root / "backend/internal/service/apiproviders/workspace.go"
-        original = source.read_text()
-        try:
-            replace(source, 'cmd.Stdout, cmd.Stderr = io.Discard, io.Discard\n\terr := cmd.Run()',
-                    'cmd.Stdout, cmd.Stderr = io.Discard, os.Stderr\n\terr := cmd.Run()')
-            result = subprocess.run(["go", "test", "-count=1", "-v", "-run", "^TestRepositorySandboxPython$",
-                                     "./internal/service/apiproviders"], cwd=root / "backend",
-                                    env=runner.clean_env(), capture_output=True, text=True, timeout=600)
-            for line in result.stdout.splitlines():
-                if re.search("denied|not permitted|not found|failed|fatal|error|sandbox-exec|dyld", line, re.I):
-                    note("Sandbox diagnostic", re.sub(r"/Users/[^/ ]+", "~", line)[:240])
-        finally:
-            source.write_text(original)
+    if sandbox == "FAIL":
+        raise RuntimeError("Sandbox containment test failed")
     note("Preparing isolated desktop")
     isolate(root)
     front = root / "frontend"

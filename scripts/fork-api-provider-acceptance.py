@@ -16,11 +16,12 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--live", action="store_true", help="Run isolated DeepSeek/Codex acceptance after focused regressions")
     mode.add_argument("--live-only", action="store_true", help="Run only acceptance runner regressions and isolated live checks after a prior backend/renderer pass")
-    parser.add_argument("--allow-live", action="store_true", help="Authorize at most two paid DeepSeek requests and two Codex subscription turns")
+    parser.add_argument("--allow-live", action="store_true", help="Authorize at most two paid DeepSeek requests and two Codex subscription turns; local estimated cap USD 0.25")
     args = parser.parse_args()
     live_requested = args.live or args.live_only
     if live_requested != args.allow_live:
         parser.error("--live or --live-only requires --allow-live, and vice versa")
+    os.umask(0o077)
     root = Path(__file__).resolve().parent.parent
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path.home() / "Downloads" / ("ao-api-provider-" + stamp)
@@ -65,7 +66,7 @@ def main():
             results.extend(live(out, root))
         else:
             results.append(("Live checks withheld because regressions did not pass",False))
-    summary="\n".join(("PASS" if passed else "FAIL")+": "+name for name,passed in results)+("\nLive acceptance requested: maximum two DeepSeek requests and two Codex turns; no automatic retries.\n" if live_requested else "\nNo live inference requested.\n")
+    summary="\n".join(("PASS" if passed else "FAIL")+": "+name for name,passed in results)+("\nLive acceptance requested: maximum two DeepSeek requests and two Codex turns; no automatic retries. Local estimated cap USD 0.25, not a provider billing guarantee.\n" if live_requested else "\nNo live inference requested.\n")
     if args.live_only:
         summary = "SKIP: backend and renderer regressions (--live-only; not reverified)\n" + summary
     (out/"summary.txt").write_text(summary)

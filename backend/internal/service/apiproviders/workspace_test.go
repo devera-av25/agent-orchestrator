@@ -3,9 +3,11 @@ package apiproviders
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -159,9 +161,9 @@ func TestRepositorySandboxPython(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(dir, "test_fixture.py"), []byte("import unittest\nclass Case(unittest.TestCase):\n def test_value(self): self.assertEqual(1,1)\n"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	verdict := sandboxPython(context.Background(), dir)
+	verdict, reason := sandboxPythonDiagnostic(context.Background(), dir)
 	if verdict == "blocked" {
-		t.Skip("OS sandbox unavailable (no unsandboxed fallback)")
+		t.Skipf("OS sandbox unavailable (no unsandboxed fallback): %s", reason)
 	}
 	if verdict != "passed" {
 		t.Fatal(verdict)
@@ -171,6 +173,26 @@ func TestRepositorySandboxPython(t *testing.T) {
 	}
 	if verdict = sandboxPython(context.Background(), dir); verdict != "failed" {
 		t.Fatal(verdict)
+	}
+	outside := filepath.Join(t.TempDir(), "private.txt")
+	if err := os.WriteFile(outside, []byte("private sentinel"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	fixture := "import unittest,os,socket\nclass Case(unittest.TestCase):\n def test_boundaries(self):\n  with self.assertRaises(OSError): open('unexpected-write', 'w').close()\n  with self.assertRaises(OSError): open(" + strconv.Quote(outside) + ").close()\n  with self.assertRaises(OSError): socket.create_connection(('127.0.0.1'," + port + "), timeout=1).close()\n"
+	if err := os.WriteFile(filepath.Join(dir, "test_fixture.py"), []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if verdict = sandboxPython(context.Background(), dir); verdict != "passed" {
+		t.Fatalf("sandbox containment check: %s", verdict)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "unexpected-write")); !os.IsNotExist(err) {
+		t.Fatal("sandbox wrote to the repository")
 	}
 }
 

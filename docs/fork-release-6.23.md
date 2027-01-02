@@ -9,3 +9,9 @@ The Mac workflow adds `--desktop` on a disposable hosted runner. It packages an 
 The printed ZIP path contains a summary only. Raw logs, credentials and project contents are excluded. The workflow prints the summary without uploading raw artifacts.
 
 A pass covers same-version restart. Historical conversation and usage upgrades, live Codex and direct DeepSeek compatibility, and signed distribution remain unverified separately. Live tests require explicit account, call and spending limits. No release or merge occurs.
+
+## Targeted sandbox and live acceptance
+
+The macOS Python check now resolves trusted interpreter symlinks before launching and probes interpreter startup inside the unchanged deny-by-default sandbox. Only the startup probe can select another trusted interpreter; repository tests are never retried and never run without the OS sandbox. The fixture must prove read/write containment and reject connections to a host listener. The targeted local recheck records fixed diagnostic reasons rather than dumping repository output.
+
+Optional, explicitly metered acceptance after offline checks: run `python3 -B scripts/fork-api-provider-acceptance.py --live-only --allow-live` locally. Enter the DeepSeek key at the hidden terminal prompt (not in a chat or command); it uses the official endpoint and a disposable project, two paid model requests at most, two verified Codex subscription turns at most, 2,048 maximum output tokens per DeepSeek request, and a $0.25 local estimated cap using conservative test-only rates of $10 per million input/output tokens. These are acceptance settings, not a price quote or exact provider billing guarantee. Use a separately funded or limited DeepSeek key if a hard spending ceiling is required. No automatic retry. The runner tests model routing, cross-transport continuity, token accounting, project isolation, and restart persistence. Share only the runner's redacted evidence, not credentials or raw fixture logs.

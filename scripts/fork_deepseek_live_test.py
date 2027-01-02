@@ -8,7 +8,7 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
-from fork_deepseek_live import MARKER, PROVIDER, api_exchange, connect_deepseek, context_text, native_exchange, native_client_id, local_http_error
+from fork_deepseek_live import MARKER, PROVIDER, MAX_OUTPUT_TOKENS, ESTIMATE_RATE_MICROS, ESTIMATE_BUDGET_MICROS, api_exchange, connect_deepseek, context_text, native_exchange, native_client_id, local_http_error
 
 class DeepSeekAcceptanceTest(unittest.TestCase):
     def test_bounded_handoff(self):
@@ -34,11 +34,23 @@ class DeepSeekAcceptanceTest(unittest.TestCase):
 
     def test_api_receipt_requires_exact_locked_route_and_usage(self):
         def fake(route, method, body):
-            return {**body,"status":"completed","response":"nonce","inputTokens":8,"outputTokens":2}
+            return {**body,"status":"completed","response":"nonce","inputTokens":8,"outputTokens":2,"estimatedMicros":100}
         r = api_exchange(fake,"/route","m","tag","prompt","nonce","pro","low")
         self.assertEqual(r["model"],"pro")
         with self.assertRaises(RuntimeError):
             api_exchange(fake,"/route","m","tag","prompt","different","pro","low")
+
+    def test_api_receipt_rejects_missing_usage_or_excess_output_or_cost(self):
+        for invalid in ({"estimatedMicros": 0}, {"estimatedMicros": ESTIMATE_BUDGET_MICROS + 1},
+                        {"outputTokens": MAX_OUTPUT_TOKENS + 1}):
+            calls = []
+            def fake(route, method, body):
+                calls.append(body)
+                return {**body, "status": "completed", "response": "nonce",
+                        "inputTokens": 8, "outputTokens": 2, "estimatedMicros": 100, **invalid}
+            with self.assertRaises(RuntimeError):
+                api_exchange(fake, "/route", "m", "tag", "prompt", "nonce")
+            self.assertEqual(len(calls), 1)
 
     def test_native_receipt_exact_match(self):
         calls=[]
@@ -64,7 +76,10 @@ class DeepSeekAcceptanceTest(unittest.TestCase):
             self.assertIn(method, [m.upper() for m in methods])
             self.assertEqual(method, "PUT")
             self.assertEqual(body["apiKey"], "test-only-key")
-            self.assertEqual(body["provider"]["maxOutputTokens"], 0)
+            self.assertEqual(body["provider"]["maxOutputTokens"], MAX_OUTPUT_TOKENS)
+            self.assertEqual(body["provider"]["dailyBudgetMicros"], ESTIMATE_BUDGET_MICROS)
+            self.assertEqual(body["provider"]["inputMicrosPerMillion"], ESTIMATE_RATE_MICROS)
+            self.assertEqual(body["provider"]["outputMicrosPerMillion"], ESTIMATE_RATE_MICROS)
             self.assertEqual(body["provider"]["baseUrl"], "https://api.deepseek.com")
             calls.append(method)
             return {"providers": [body["provider"]]}

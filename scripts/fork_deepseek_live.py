@@ -14,6 +14,9 @@ from urllib.request import Request, ProxyHandler, build_opener
 MARKER = "\n\n[AO continuity context v1]\n"
 ORIGIN = "https://api.deepseek.com"
 PROVIDER = "acceptance-deepseek"
+MAX_OUTPUT_TOKENS = 2048
+ESTIMATE_RATE_MICROS = 10_000_000
+ESTIMATE_BUDGET_MICROS = 250_000
 
 
 class ValidationFailure(RuntimeError):
@@ -103,7 +106,8 @@ def api_exchange(request, route, member, tag, text, expected, model="", effort="
     require(receipt.get("id") == tag and receipt.get("memberId") == member and receipt.get("providerId") == PROVIDER, "API receipt identity mismatch")
     require(receipt.get("status") == "completed", "API receipt not completed; no retry")
     require(receipt.get("text") == text and expected in receipt.get("response", ""), "API reply did not recall test value")
-    require(receipt.get("inputTokens", 0) > 0 and receipt.get("outputTokens", 0) > 0, "API token counters missing")
+    require(receipt.get("inputTokens", 0) > 0 and 0 < receipt.get("outputTokens", 0) <= MAX_OUTPUT_TOKENS, "API token counters missing or output limit exceeded")
+    require(0 < receipt.get("estimatedMicros", 0) <= ESTIMATE_BUDGET_MICROS, "API estimate missing or exceeds local budget")
     require(not model or receipt.get("model") == model, "Locked API model mismatch")
     require(not effort or receipt.get("effort") == effort, "Locked API effort mismatch")
     return receipt
@@ -118,8 +122,9 @@ def registry_public(registry):
 
 def connect_deepseek(request, key):
     provider = {"id": PROVIDER, "name": "DeepSeek acceptance", "baseUrl": ORIGIN, "protocol":"openai-chat",
-                "enabled": True, "models": [], "inputMicrosPerMillion": 0, "outputMicrosPerMillion": 0,
-                "dailyBudgetMicros": 0, "maxOutputTokens": 0}
+                "enabled": True, "models": [], "inputMicrosPerMillion": ESTIMATE_RATE_MICROS,
+                "outputMicrosPerMillion": ESTIMATE_RATE_MICROS,
+                "dailyBudgetMicros": ESTIMATE_BUDGET_MICROS, "maxOutputTokens": MAX_OUTPUT_TOKENS}
     # The daemon's settings route uses PUT for creating/updating a provider.
     return registry_public(request("/settings/api-providers", "PUT", {"provider":provider,"apiKey":key}))
 
@@ -181,12 +186,15 @@ def live(out, root):
         registry = connect_deepseek(request, key)
         del key
         profile_row = next(p for p in registry["providers"] if p["id"] == PROVIDER)
-        require(profile_row["baseUrl"] == ORIGIN and profile_row["enabled"] and profile_row["maxOutputTokens"] == 0,
+        require(profile_row["baseUrl"] == ORIGIN and profile_row["enabled"] and profile_row["maxOutputTokens"] == MAX_OUTPUT_TOKENS
+                and profile_row["dailyBudgetMicros"] == ESTIMATE_BUDGET_MICROS
+                and profile_row["inputMicrosPerMillion"] == ESTIMATE_RATE_MICROS
+                and profile_row["outputMicrosPerMillion"] == ESTIMATE_RATE_MICROS,
                 "Unexpected discovered provider configuration")
         models = {m["id"]: m for m in profile_row["models"]}
         require("deepseek-flash" in models and "none" in models["deepseek-flash"]["efforts"], "Dynamic Flash unavailable")
         require("deepseek-v4-pro" in models and "low" in models["deepseek-v4-pro"]["efforts"], "Locked Pro/low unavailable")
-        passed("Authenticated DeepSeek discovery; provider-controlled output limit")
+        passed("Authenticated DeepSeek discovery; output limit and local estimate cap verified")
         stage = "disposable project and two distinct promptless Codex fixtures"
         run = uuid.uuid4().hex
         project = "ao-deepseek-" + run[:12]
@@ -232,6 +240,7 @@ def live(out, root):
         stage = "Project isolation and durable receipts"
         before = request(route)["receipts"]
         require(before == [a,b], "Unexpected project API receipts")
+        require(sum(r["estimatedMicros"] for r in before) <= ESTIMATE_BUDGET_MICROS, "Local estimate cap exceeded")
         other_route = f"/projects/{other_project}/api-team-messages"
         require(request(other_route)["receipts"] == [], "Cross-project API receipt leak")
         require(registry_public(request("/settings/api-providers")) == registry,"Registry changed before restart")
@@ -254,7 +263,7 @@ def live(out, root):
         passed("Actual daemon restart preserves registry, receipts, token counters and native replies")
         stage = "Redacted report"
         evidence = {"paidRequests":2,"nativeTurns":2,"restartVerified":True,"receipts":[
-            {k:r[k] for k in ("id","providerId","model","effort","status","inputTokens","outputTokens")} for r in before]}
+            {k:r[k] for k in ("id","providerId","model","effort","status","inputTokens","outputTokens","estimatedMicros")} for r in before]}
         (out/"live-evidence.json").write_text(json.dumps(evidence,indent=2)+"\n")
     except (Exception, KeyboardInterrupt) as exc:
         # No raw exception, prompts, provider response, credential or daemon logs in reports.

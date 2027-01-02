@@ -29,6 +29,9 @@ def sandbox():
     events = [json.loads(line) for line in result.stdout.splitlines()]
     actions = [e["Action"] for e in events if e.get("Test") == TEST]
     if "skip" in actions:
+        for e in events:
+            if e.get("Test") == TEST and "OS sandbox unavailable (no unsandboxed fallback):" in e.get("Output", ""):
+                print(e["Output"].split("fallback):", 1)[-1].strip())
         print("OS sandbox unavailable. No unsandboxed fallback.")
         return "BLOCKED"
     return "PASS" if "pass" in actions else "FAIL"

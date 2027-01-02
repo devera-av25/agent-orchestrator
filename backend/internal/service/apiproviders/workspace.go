@@ -335,15 +335,20 @@ func workspaceEnv() []string {
 const pythonTest = "import sys,unittest,resource; resource.setrlimit(resource.RLIMIT_CPU,(10,10)); resource.setrlimit(resource.RLIMIT_NOFILE,(64,64)); sys.path.insert(0,'.'); r=unittest.TextTestRunner().run(unittest.defaultTestLoader.discover('.',pattern='test*.py')); sys.exit(43 if r.testsRun==0 else (0 if r.wasSuccessful() else 42))"
 
 func sandboxPython(ctx context.Context, dir string) string {
+	verdict, _ := sandboxPythonDiagnostic(ctx, dir)
+	return verdict
+}
+
+func sandboxPythonDiagnostic(ctx context.Context, dir string) (string, string) {
 	// No unsandboxed fallback; use an OS-owned Python and a bounded read-only fixture.
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "linux":
 		if _, err := os.Stat("/usr/bin/bwrap"); err != nil {
-			return "blocked"
+			return "blocked", "sandbox prerequisite unavailable"
 		}
 		if _, err := os.Stat("/usr/bin/python3"); err != nil {
-			return "blocked"
+			return "blocked", "sandbox prerequisite unavailable"
 		}
 		args := []string{"--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/usr", "/usr"}
 		for _, p := range []string{"/lib", "/lib64", "/bin", "/sbin"} {
@@ -355,55 +360,70 @@ func sandboxPython(ctx context.Context, dir string) string {
 		cmd = exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
 	case "darwin":
 		if _, err := os.Stat("/usr/bin/sandbox-exec"); err != nil {
-			return "blocked"
-		}
-		python := ""
-		for _, candidate := range []string{"/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"} {
-			if _, err := os.Stat(candidate); err == nil {
-				python = candidate
-				break
-			}
-		}
-		if python == "" {
-			return "blocked"
-		}
-		resolved, err := filepath.EvalSymlinks(python)
-		if err != nil {
-			return "blocked"
+			return "blocked", "sandbox prerequisite unavailable"
 		}
 		paths := []string{"/System", "/usr/bin", "/usr/lib", "/usr/share", "/Library/Developer/CommandLineTools", "/Library/Frameworks/Python.framework", "/opt/homebrew/Cellar", "/opt/homebrew/opt", "/opt/homebrew/lib", "/usr/local/Cellar", "/usr/local/opt", "/usr/local/lib"}
-		trusted := false
-		for _, p := range paths {
-			if strings.HasPrefix(resolved, p+"/") {
-				trusted = true
-			}
-		}
-		if !trusted {
-			return "blocked"
-		}
 		realDir, err := filepath.EvalSymlinks(dir)
 		if err != nil {
-			return "blocked"
+			return "blocked", "sandbox prerequisite unavailable"
 		}
 		profile := "(version 1) (deny default) (allow process-exec) (allow sysctl-read) (allow file-read-metadata) (allow file-read-data"
 		for _, p := range append(paths, realDir) {
 			profile += fmt.Sprintf(" (subpath %q)", p)
 		}
 		profile += " (literal \"/dev/null\") (literal \"/dev/urandom\"))"
-		cmd = exec.CommandContext(ctx, "/usr/bin/sandbox-exec", "-p", profile, python, "-I", "-B", "-S", "-c", pythonTest)
-		cmd.Dir = dir
+		// Probe only trusted interpreter startup; never replay repository tests on another interpreter.
+		reason := "no trusted Python passed sandboxed startup"
+		for _, candidate := range []string{"/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"} {
+			resolved, err := filepath.EvalSymlinks(candidate)
+			if err != nil {
+				continue
+			}
+			trusted := false
+			for _, p := range paths {
+				if strings.HasPrefix(resolved, p+"/") {
+					trusted = true
+					break
+				}
+			}
+			if !trusted {
+				continue
+			}
+			probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			probe := exec.CommandContext(probeCtx, "/usr/bin/sandbox-exec", "-p", profile, resolved, "-I", "-B", "-S", "-c", "import unittest,resource")
+			probe.Dir = realDir
+			probe.Env = sandboxPythonEnv()
+			output, err := probe.CombinedOutput()
+			cancel()
+			if err != nil {
+				if strings.Contains(string(output), "sandbox_apply") && strings.Contains(string(output), "Operation not permitted") {
+					reason = "macOS refused to apply the sandbox profile"
+				}
+				continue
+			}
+			cmd = exec.CommandContext(ctx, "/usr/bin/sandbox-exec", "-p", profile, resolved, "-I", "-B", "-S", "-c", pythonTest)
+			cmd.Dir = realDir
+			break
+		}
+		if cmd == nil {
+			return "blocked", reason
+		}
 	default:
-		return "blocked"
+		return "blocked", "sandbox prerequisite unavailable"
 	}
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent", "LC_ALL=C", "PYTHONDONTWRITEBYTECODE=1"}
+	cmd.Env = sandboxPythonEnv()
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	err := cmd.Run()
 	if err == nil {
-		return "passed"
+		return "passed", ""
 	}
 	var exit *exec.ExitError
 	if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 42 {
-		return "failed"
+		return "failed", "Python tests failed"
 	}
-	return "blocked"
+	return "blocked", "sandboxed execution unavailable or no tests discovered"
+}
+
+func sandboxPythonEnv() []string {
+	return []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent", "LC_ALL=C", "PYTHONDONTWRITEBYTECODE=1"}
 }

@@ -1,0 +1,40 @@
+name: M6.23 offline Mac acceptance
+on:
+  push:
+    branches: [integration/m6.22-ui-ux]
+    paths:
+      - scripts/validate-m6.23.py
+      - scripts/m623-window.swift
+      - .github/workflows/m623-acceptance.yml
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          npm --prefix packages/product-ui ci
+          npm --prefix frontend ci
+          cd frontend
+          npx --no-install playwright install chromium
+      - name: Run isolated acceptance
+        run: python3 -B scripts/validate-m6.23.py --desktop
+      - name: Print sanitized summary
+        if: always()
+        run: |
+          for report in "${TMPDIR%/}"/ao-m623-report-*/acceptance.zip; do
+            if [ -f "$report" ]; then unzip -p "$report" summary.json; fi
+          done

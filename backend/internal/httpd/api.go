@@ -303,6 +303,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 }
 
 func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
+	continuity, _ := deps.Conversations.(controllers.TeamContinuityReader)
 	return &API{
 		cfg:  cfg,
 		deps: deps,
@@ -313,7 +314,7 @@ func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		codexAccounts: &controllers.CodexAccountsController{Svc: deps.CodexAccounts},
 		agentAccounts: newAgentAccountsController(deps),
 		projects: &controllers.ProjectsController{
-			Mgr: deps.Projects, DataDir: cfg.DataDir,
+			Mgr: deps.Projects, DataDir: cfg.DataDir, Continuity: continuity,
 		},
 		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks, HostID: deps.HostID},
 		sessions: &controllers.SessionsController{

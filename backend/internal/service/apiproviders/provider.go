@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/executionpolicy"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 )
 
 const (
@@ -120,9 +121,10 @@ type turnScope struct {
 }
 
 type Store struct {
-	dir    string
-	client *http.Client
-	now    func() time.Time
+	dir              string
+	client           *http.Client
+	now              func() time.Time
+	nativeContinuity func(context.Context, string, teamidentity.ContinuityReference) ([]teamidentity.ContinuityExchange, error)
 }
 
 func New(dir string) *Store {
@@ -585,7 +587,29 @@ func (s *Store) RunWithRepository(ctx context.Context, project string, identity 
 		mu.Unlock()
 		return Receipt{}, ErrBudget
 	}
-	messages := messagesFor(st, project, identity, req)
+	delivery := req
+	task, ref, err := teamidentity.ParseContinuity(req.Text)
+	if err != nil {
+		mu.Unlock()
+		return Receipt{}, err
+	}
+	if ref != nil {
+		if grant != nil || ref.SourceSession == "" || ref.Channel != "group" || s.nativeContinuity == nil {
+			mu.Unlock()
+			return Receipt{}, teamidentity.ErrContinuity
+		}
+		exchanges, checkErr := s.nativeContinuity(ctx, identity.ID, *ref)
+		if checkErr != nil {
+			mu.Unlock()
+			return Receipt{}, teamidentity.ErrContinuity
+		}
+		delivery.Text, err = teamidentity.AttachContinuity(task, *ref, exchanges, 8000)
+		if err != nil {
+			mu.Unlock()
+			return Receipt{}, err
+		}
+	}
+	messages := messagesFor(st, project, identity, delivery)
 	if grant != nil {
 		// Do not send automatically attached native continuity or prior chat
 		// history with a repository grant. Collaboration is separately explicit.

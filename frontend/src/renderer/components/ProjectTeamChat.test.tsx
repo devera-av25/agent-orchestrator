@@ -422,7 +422,7 @@ it("hands off an automatic read-only request to a verified alternate provider, p
 	expect(mocks.post.mock.calls[0][1].body).toMatchObject({projectId:"p",teamMemberId:"a",agent:"claude-code",accountId:"alternate",brief:""});
 	const payload=mocks.post.mock.calls[1][1];
 	expect(payload.params.path.sessionId).toBe("new");
-	expect(payload.body.text).toContain("Architect recommendation");
+	expect(payload.body.text).not.toContain("Architect recommendation");
 	expect(payload.body.text).not.toContain("Private reply");
 	expect(payload.body.clientMessageId).toBe(mocks.post.mock.calls[0][1].body.clientRequestId);
 	await waitFor(()=>expect(screen.getByLabelText("Message")).toHaveValue(""));
@@ -460,7 +460,7 @@ it.each(["agy","codex"] as const)("uses the completed logical source instead of 
 	expect(payload.params.path.sessionId).toBe(provider==="agy"?"empty":"a");
 	if(provider==="agy"){
 		expect(payload.body.text).toContain('"sourceSession":"a"');
-		expect(payload.body.text).toContain("Architect recommendation");
+		expect(payload.body.text).not.toContain("Architect recommendation");
 		expect(payload.body.text).not.toContain("Private reply");
 	} else expect(payload.body.text).toBe("Recall the recommendation. Do not modify files.");
 	await waitFor(()=>expect(screen.getByLabelText("Message")).toHaveValue(""));
@@ -541,7 +541,8 @@ it("hands completed native group context to the same API agent without leaking D
  fireEvent.click(send());
  await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(1));
  const body=mocks.post.mock.calls[0][1].body;
- expect(body.text).toContain("Architect recommendation");
+ expect(body.text).toContain('"sourceSession":"a"');
+ expect(body.text).not.toContain("Architect recommendation");
  expect(body.text).not.toContain("Private reply");
  await waitFor(()=>expect(send()).toBeEnabled());
  fireEvent.click(send());
@@ -574,7 +575,7 @@ it("attaches newer same-member API context to a native read-only group send, not
  fireEvent.click(send);
  await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(1));
  const wire=mocks.post.mock.calls[0][1].body.text;
- expect(wire).toContain("API continuity nonce");
+ expect(wire).not.toContain("API continuity nonce");
  expect(wire).not.toContain("Foreign nonce");
  expect(wire).toContain('"sourceReceipt":"api1"');
  view.unmount();client.clear();

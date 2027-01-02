@@ -5,6 +5,7 @@
 package controllers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -20,13 +21,19 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 )
 
 // ProjectsController owns the /projects routes. The controller depends only on
 // projectsvc.Manager; nil keeps routes registered but returns OpenAPI-backed 501s.
+type TeamContinuityReader interface {
+	NativeContinuity(context.Context, domain.ProjectID, string, teamidentity.ContinuityReference) ([]teamidentity.ContinuityExchange, error)
+}
+
 type ProjectsController struct {
-	Mgr     projectsvc.Manager
-	DataDir string
+	Mgr        projectsvc.Manager
+	DataDir    string
+	Continuity TeamContinuityReader
 }
 
 // Register mounts the project routes on the supplied router.

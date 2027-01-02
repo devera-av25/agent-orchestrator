@@ -1,9 +1,8 @@
 package controllers
 
 import (
-	"crypto/sha256"
+	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"path/filepath"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/apiproviders"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 )
 
 type DisableAPIProviderRequest struct {
@@ -41,6 +41,8 @@ func apiProviderError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code = http.StatusBadRequest, "API_PROVIDER_INVALID"
 	case errors.Is(err, apiproviders.ErrBudget):
 		status, code = http.StatusTooManyRequests, "API_PROVIDER_BUDGET"
+	case errors.Is(err, teamidentity.ErrContinuity):
+		status, code = http.StatusConflict, "TEAM_CONTINUITY_UNAVAILABLE"
 	case errors.Is(err, apiproviders.ErrBusy):
 		status, code = http.StatusConflict, "API_PROVIDER_BUSY"
 	case errors.Is(err, apiproviders.ErrConflict):
@@ -58,6 +60,9 @@ func apiProviderError(w http.ResponseWriter, r *http.Request, err error) {
 		message = apiproviders.ErrConflict.Error()
 	case http.StatusBadGateway:
 		message = apiproviders.ErrProvider.Error()
+	}
+	if errors.Is(err, teamidentity.ErrContinuity) {
+		message = teamidentity.ErrContinuity.Error()
 	}
 	if errors.Is(err, apiproviders.ErrBusy) {
 		message = apiproviders.ErrBusy.Error()
@@ -125,7 +130,7 @@ func (c *ProjectsController) apiTeamMessages(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	p := got.Project
-	scope := fmt.Sprintf("%x", sha256.Sum256([]byte(string(p.ID)+"\x00"+p.Path)))
+	scope := teamidentity.ProjectScope(string(p.ID), p.Path)
 	store := apiproviders.New(c.DataDir)
 	if r.Method == http.MethodGet {
 		history, err := store.History(scope)
@@ -178,6 +183,11 @@ func (c *ProjectsController) apiTeamMessages(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		reviewer = apiproviders.Identity{ID: review.ID, Name: review.Name, Role: review.Role, Instructions: review.Instructions}
+	}
+	if c.Continuity != nil {
+		store.SetNativeContinuity(func(ctx context.Context, member string, ref teamidentity.ContinuityReference) ([]teamidentity.ContinuityExchange, error) {
+			return c.Continuity.NativeContinuity(ctx, p.ID, member, ref)
+		})
 	}
 	result, err := store.RunRepositoryWorkflow(r.Context(), scope, identity, reviewer, req, p.Path)
 	if err != nil {

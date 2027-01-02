@@ -1960,6 +1960,10 @@ func (s *Service) Send(
 		if prior, found, err := s.sentMessageRetry(ctx, id, msg); found || err != nil {
 			return prior, err
 		}
+		msg, err = s.resolveTeamContinuity(ctx, record, msg)
+		if err != nil {
+			return domain.ConversationTurn{}, err
+		}
 		controller, err := s.Controller(id)
 		if err != nil {
 			return domain.ConversationTurn{}, ErrTeamMessageUnavailable

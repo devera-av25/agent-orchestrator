@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/apiproviders"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 )
 
 func TestAPIProviderRegistryLocalEmpty(t *testing.T) {
@@ -80,5 +81,15 @@ func TestAPIProviderBusyError(t *testing.T) {
 	apiProviderError(rec, httptest.NewRequest(http.MethodPost, "/projects/p/api-team-messages", nil), apiproviders.ErrBusy)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "API_PROVIDER_BUSY") || !strings.Contains(rec.Body.String(), apiproviders.ErrBusy.Error()) {
 		t.Fatal(rec.Code, rec.Body.String())
+	}
+}
+
+func TestTeamContinuityHTTPError(t *testing.T) {
+	for _, write := range []func(http.ResponseWriter, *http.Request, error){apiProviderError, writeConversationError} {
+		rec := httptest.NewRecorder()
+		write(rec, httptest.NewRequest(http.MethodPost, "/fixture", nil), teamidentity.ErrContinuity)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "TEAM_CONTINUITY_UNAVAILABLE") {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
 	}
 }

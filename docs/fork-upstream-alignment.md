@@ -176,8 +176,11 @@ commit has now passed the full local offline validation gate. See the
 [6.17C capability-aware routing candidate](fork-provider-routing-6.17c.md)
 for the successive compatibility boundaries and automated gates.
 The [6.18A receipt lifecycle candidate](fork-receipt-lifecycle-6.18a.md)
-records 6.17 local acceptance and the next lifecycle gate; full
-server-authoritative cross-transport continuity is still subsequent work.
+records 6.17 local acceptance and has passed its full local gate. The
+[6.18B daemon continuity candidate](fork-continuity-authority-6.18b.md)
+records that acceptance and makes automatic context projection daemon-owned.
+Atomic cross-transport admission and remaining lifecycle convergence are
+subsequent work.
 
 See the [6.16 integration decision record](fork-upstream-sync-6.16.md) for the
 pinned sync, dispositions and completed acceptance checks. After verification

@@ -1815,6 +1815,8 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 			"SESSION_MODE_MISMATCH",
 			"this session was created in Terminal UI mode and has no chat conversation", nil)
 
+	case errors.Is(err, teamidentity.ErrContinuity):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "TEAM_CONTINUITY_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrTeamMessageUnavailable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "TEAM_MESSAGE_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrNoController), errors.Is(err, chatsvc.ErrNotProvisioning):

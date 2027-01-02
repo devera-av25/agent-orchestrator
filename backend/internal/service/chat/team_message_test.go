@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -281,5 +283,96 @@ func teamWorkflowNativeTurns(t *testing.T, parallel bool, developerHarness domai
 	run, err := restarted.TeamWorkflow(ctx, testProject)
 	if err != nil || run.State != "completed" || len(run.TurnIDs) != count {
 		t.Fatalf("state after restart: %+v, %v", run, err)
+	}
+}
+
+func TestTeamContinuityNativeDispatch(t *testing.T) {
+	ctx := t.Context()
+	h := newHarnessForHarness(t, domain.HarnessCodex)
+	const member = "a1111111-1111-4111-8111-111111111111"
+	project, _, err := h.st.GetProject(ctx, string(testProject))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Config.TeamMembers = []domain.TeamMember{{ID: member, Name: "QA", Role: "Review"}}
+	if err := h.st.UpsertProject(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	record, _, err := h.st.GetSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Kind = domain.KindWorker
+	if err := h.st.UpdateSession(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if err := teamidentity.Bind(h.rendersDir, testProject, testSession, record.CreatedAt, member); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ctrl.SetSettings(ctx, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAcceptEdits}); err != nil {
+		t.Fatal(err)
+	}
+	scope := teamidentity.ProjectScope(project.ID, project.Path)
+	fixture := fmt.Sprintf(`{"version":2,"providers":[],"receipts":[{"id":"api1","projectId":%q,"memberId":%q,"providerId":"ds","status":"completed","text":"prior API task","response":"verified API result","createdAt":"2027-01-02T00:00:00Z"},{"id":"foreign","projectId":"other","memberId":%q,"providerId":"ds","status":"completed","text":"foreign","response":"foreign secret","createdAt":"2027-01-02T00:00:00Z"}]}`, scope, member, member)
+	path := filepath.Join(h.rendersDir, "api-providers.json")
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	msg := ports.ChatUserMessage{Text: "Read-only follow-up" + teamidentity.ContinuityMarker + `{"sourceReceipt":"api1","sourceProvider":"ds","channel":"group"}`, Origin: domain.MessageOriginHuman, ClientMessageID: teamidentity.GroupPrefix + member}
+	for _, bad := range []ports.ChatUserMessage{
+		{Text: strings.Replace(msg.Text, "api1", "foreign", 1), Origin: msg.Origin, ClientMessageID: msg.ClientMessageID},
+		{Text: msg.Text, Origin: msg.Origin, ClientMessageID: teamidentity.DirectPrefix + member},
+		{Text: strings.Replace(msg.Text, `"channel":"group"`, `"channel":"group","exchanges":[{"request":"forged","response":"forged"}]`, 1), Origin: msg.Origin, ClientMessageID: msg.ClientMessageID},
+	} {
+		if _, err := h.svc.Send(ctx, testSession, bad); !errors.Is(err, teamidentity.ErrContinuity) {
+			t.Fatal("invalid handoff", err)
+		}
+	}
+	if len(h.conv.sentTexts()) != 0 {
+		t.Fatal("invalid handoff sent")
+	}
+	turn, err := h.svc.Send(ctx, testSession, msg)
+	if err != nil || turn.ID == "" {
+		t.Fatal(turn, err)
+	}
+	sent := h.conv.sentTexts()
+	if len(sent) != 1 || !strings.Contains(sent[0], "verified API result") || strings.Contains(sent[0], "foreign secret") || teamidentity.OriginalText(sent[0]) != "Read-only follow-up" {
+		t.Fatal(sent)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	retry, err := h.svc.Send(ctx, testSession, msg)
+	if err != nil || retry.ID != turn.ID || len(h.conv.sentTexts()) != 1 {
+		t.Fatal("retry required original source or resent", retry, err)
+	}
+	ref := teamidentity.ContinuityReference{SourceSession: string(testSession), SourceHarness: "codex", Channel: "group"}
+	if _, err := h.svc.NativeContinuity(ctx, testProject, member, ref); !errors.Is(err, teamidentity.ErrContinuity) {
+		t.Fatal("busy native source", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "provider-turn-1", ProviderItemID: "assistant-1", Text: "verified native answer"}, ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		exchanges, err := h.svc.NativeContinuity(ctx, testProject, member, ref)
+		if err == nil {
+			if len(exchanges) != 1 || exchanges[0].Response != "verified native answer" {
+				t.Fatal(exchanges)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("native source did not settle", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := h.svc.NativeContinuity(ctx, "other", member, ref); !errors.Is(err, teamidentity.ErrContinuity) {
+		t.Fatal("foreign project", err)
+	}
+	if _, err := h.svc.NativeContinuity(ctx, testProject, "other", ref); !errors.Is(err, teamidentity.ErrContinuity) {
+		t.Fatal("foreign member", err)
+	}
+	ref.Channel = "direct"
+	if _, err := h.svc.NativeContinuity(ctx, testProject, member, ref); !errors.Is(err, teamidentity.ErrContinuity) {
+		t.Fatal("group source exposed in DM", err)
 	}
 }

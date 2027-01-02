@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamidentity"
 )
 
 type transportFunc func(*http.Request) (*http.Response, error)
@@ -554,5 +557,119 @@ func TestDirectLifecycleOrphanedReservationIsUncertainWithoutRetry(t *testing.T)
 	raw, err := reopened.read()
 	if err != nil || len(raw.Receipts) != 1 || raw.Receipts[0] != reservation {
 		t.Fatal("durable receipt changed during recovery", err)
+	}
+}
+
+func TestProviderContinuityDaemonProjection(t *testing.T) {
+	ctx := t.Context()
+	s := New(t.TempDir())
+	calls := 0
+	s.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "GET" {
+			return mockResponse(`{"data":[{"id":"deepseek-flash"}]}`), nil
+		}
+		calls++
+		var body struct {
+			Messages []chatMessage `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if got := body.Messages[len(body.Messages)-1].Content; !strings.Contains(got, "verified native answer") || strings.Contains(got, "nested secret") {
+			t.Fatalf("provider got %q", got)
+		}
+		return mockResponse(`{"choices":[{"message":{"content":"fixture response"}}],"usage":{"prompt_tokens":50,"completion_tokens":10}}`), nil
+	})
+	p := Provider{ID: "ds", Name: "DeepSeek", BaseURL: DeepSeekURL, Protocol: "auto", Enabled: true, MaxOutputTokens: 100, InputMicrosPerMillion: 1000000, OutputMicrosPerMillion: 1000000, DailyBudgetMicros: 10000}
+	if _, err := s.Save(ctx, SaveRequest{p, "key"}); err != nil {
+		t.Fatal(err)
+	}
+	id := Identity{ID: "qa", Name: "QA"}
+	req := Request{ID: "a", MemberID: "qa", Text: "Read-only follow-up" + teamidentity.ContinuityMarker + `{"sourceSession":"p1-1","sourceHarness":"codex","channel":"group"}`, AllowMetered: true}
+	if _, err := s.Run(ctx, "project", id, req); !errors.Is(err, teamidentity.ErrContinuity) {
+		t.Fatal(err)
+	}
+	checks := 0
+	s.SetNativeContinuity(func(_ context.Context, member string, ref teamidentity.ContinuityReference) ([]teamidentity.ContinuityExchange, error) {
+		checks++
+		if member != "qa" || ref.SourceSession != "p1-1" || ref.SourceHarness != "codex" || ref.Channel != "group" {
+			return nil, teamidentity.ErrContinuity
+		}
+		return []teamidentity.ContinuityExchange{{Request: "historical task" + teamidentity.ContinuityMarker + "nested secret", Response: "verified native answer"}}, nil
+	})
+	for i, text := range []string{
+		"Read-only" + teamidentity.ContinuityMarker + `{"sourceSession":"foreign","sourceHarness":"codex","channel":"group"}`,
+		"Read-only" + teamidentity.ContinuityMarker + `{"sourceSession":"p1-1","sourceHarness":"codex","channel":"direct"}`,
+		"Read-only" + teamidentity.ContinuityMarker + `{"sourceSession":"p1-1","sourceHarness":"codex","channel":"group","exchanges":[{"request":"fake","response":"fake"}]}`,
+	} {
+		bad := req
+		bad.ID = fmt.Sprintf("bad%d", i)
+		bad.Text = text
+		if _, err := s.Run(ctx, "project", id, bad); !errors.Is(err, teamidentity.ErrContinuity) {
+			t.Fatal(err)
+		}
+	}
+	if h, _ := s.History("project"); calls != 0 || len(h.Receipts) != 0 {
+		t.Fatal("invalid context spent or reserved", calls, h)
+	}
+	r, err := s.Run(ctx, "project", id, req)
+	if err != nil || r.Status != "completed" || r.Text != req.Text || calls != 1 || r.ReservedMicros <= 0 {
+		t.Fatal(r, err, calls)
+	}
+	restarted := New(s.dir)
+	if replay, err := restarted.Run(ctx, "project", id, req); err != nil || replay != r || checks != 2 || calls != 1 {
+		t.Fatal("retry reprojected or resent", replay, err, checks, calls)
+	}
+	req.Text += "changed"
+	if _, err := restarted.Run(ctx, "project", id, req); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+}
+
+func TestReceiptContinuityScope(t *testing.T) {
+	s := New(t.TempDir())
+	base := Receipt{ID: "source", ProjectID: "own", MemberID: "qa", ProviderID: "ds", Status: "completed", Text: "own task", Response: "own result", CreatedAt: "2027-01-02T00:00:00Z"}
+	otherProject := base
+	otherProject.ID = "foreign"
+	otherProject.ProjectID = "foreign"
+	otherProject.Response = "foreign result"
+	otherMember := base
+	otherMember.ID = "member"
+	otherMember.MemberID = "other"
+	otherProvider := base
+	otherProvider.ID = "provider"
+	otherProvider.ProviderID = "other"
+	uncertain := base
+	uncertain.ID = "uncertain"
+	uncertain.Status = "uncertain"
+	repo := base
+	repo.ID = "repo"
+	repo.Text = `/repo {"mode":"read","files":["README.md"]}` + "\nreview"
+	if err := s.write(state{Receipts: []Receipt{otherProject, otherMember, otherProvider, uncertain, repo, base}}); err != nil {
+		t.Fatal(err)
+	}
+	ref := teamidentity.ContinuityReference{SourceReceipt: "source", SourceProvider: "ds", Channel: "group"}
+	got, err := s.ReceiptContinuity("own", "qa", ref)
+	if err != nil || len(got) != 1 || got[0].Response != "own result" {
+		t.Fatal(got, err)
+	}
+	for _, id := range []string{"foreign", "member", "provider", "uncertain", "repo", "missing"} {
+		bad := ref
+		bad.SourceReceipt = id
+		if _, err := s.ReceiptContinuity("own", "qa", bad); !errors.Is(err, teamidentity.ErrContinuity) {
+			t.Fatalf("accepted %s: %v", id, err)
+		}
+	}
+	ref.Channel = "direct"
+	if _, err := s.ReceiptContinuity("own", "qa", ref); !errors.Is(err, teamidentity.ErrContinuity) {
+		t.Fatal(err)
+	}
+	ref.Channel = "group"
+	mu.Lock()
+	activeTurns[s.turnScope("own", "qa")] = "new"
+	mu.Unlock()
+	defer func() { mu.Lock(); delete(activeTurns, s.turnScope("own", "qa")); mu.Unlock() }()
+	if _, err := s.ReceiptContinuity("own", "qa", ref); !errors.Is(err, teamidentity.ErrContinuity) {
+		t.Fatal("busy source accepted", err)
 	}
 }

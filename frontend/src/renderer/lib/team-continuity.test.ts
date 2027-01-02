@@ -8,24 +8,32 @@ type Session=components["schemas"]["ControllersSessionView"];
 type Snapshot=components["schemas"]["ConversationSnapshotResponse"];
 type Account=components["schemas"]["AgentAccountResponse"];
 const source={id:"s",projectId:"p",teamMemberId:"m",mode:"chat",harness:"codex"} as Session;
-const history={sessionId:"s",controller:"ready",turns:[{id:"1",state:"completed"},{id:"2",state:"completed"},{id:"3",state:"failed"},{id:"4",state:"completed",rolledBack:true}],
+const history={sessionId:"s",controller:"ready",turns:[{id:"1",state:"completed"},{id:"2",state:"completed"},{id:"3",state:"failed"},{id:"4",state:"completed",rolledBack:true},{id:"5",state:"completed"}],
 	messages:[{role:"user",turnId:"1",clientMessageId:"ao-team-group-1",text:"public request"+CONTINUITY_MARKER+"old envelope"},
 		{role:"assistant",turnId:"1",text:"public result"},{role:"user",turnId:"2",clientMessageId:"ao-team-dm-2",text:"private request"},
 		{role:"assistant",turnId:"2",text:"private result"},{role:"user",turnId:"3",clientMessageId:"ao-team-group-3",text:"failed request"},
 		{role:"assistant",turnId:"3",text:"failed result"},{role:"user",turnId:"4",clientMessageId:"ao-team-group-4",text:"rolled back"},
-		{role:"assistant",turnId:"4",text:"rolled back result"},{role:"assistant",turnId:"1",text:"streaming secret",streaming:true}]} as unknown as Snapshot;
+		{role:"assistant",turnId:"4",text:"rolled back result"},{role:"user",turnId:"5",clientMessageId:"ao-team-group-5",text:"streaming prompt"},{role:"assistant",turnId:"5",text:"streaming secret",streaming:true}]} as unknown as Snapshot;
 const account=(id:string,provider:string,used:number,extra:object={})=>({id,provider,kind:"subscription",loggedIn:true,signedIn:true,limits:{windows:[{usedPercent:used}]},...extra} as Account);
 const codex=account("c","codex",80),claude=account("a","claude",5),agy=account("g","agy",0);
 const catalogs=new Map<TeamProvider,NativeTeamModel[]>([["codex",[{id:"full",displayName:"Full",default:true,efforts:["low","high"]}]],["claude",[{id:"haiku",displayName:"Haiku",default:true,efforts:["low"]}]]]);
 describe("provider continuity",()=>{
-	it("copies only completed same-channel exchanges, strips prior envelopes and preserves the actual prompt",()=>{
+	it("sends only a reference for completed same-channel exchanges and preserves the actual prompt",()=>{
 		const wire=continuityText("Read-only follow-up",source,history,"p","m",true);
 		expect(originalTeamText(wire)).toBe("Read-only follow-up");
-		expect(wire).toContain("public result");
+		expect(JSON.parse(wire.split(CONTINUITY_MARKER)[1])).toEqual({sourceSession:"s",sourceHarness:"codex",channel:"group"});
+		expect(wire).not.toContain("public result");
 		for(const banned of ["private","failed","rolled back","old envelope","streaming secret"]) expect(wire).not.toContain(banned);
 		const dm=continuityText("Read-only follow-up",source,history,"p","m",false);
-		expect(dm).toContain("private result");expect(dm).not.toContain("public result");
+		expect(JSON.parse(dm.split(CONTINUITY_MARKER)[1]).channel).toBe("direct");expect(dm).not.toContain("private result");expect(dm).not.toContain("public result");
 	});
+	it("does not select mixed-channel, batched or streaming turns as sources",()=>{
+		const mixed={...history,messages:[...history.messages,{role:"user",turnId:"1",clientMessageId:"ao-team-dm-mixed",text:"secret"} as Snapshot["messages"][number]]};
+		expect(continuityText("Read-only",source,mixed,"p","m",true)).toBe("Read-only");
+		const batched={...history,batchedDeliveries:[{turnId:"1",deliveredWithTurnId:"other"}]};
+		expect(continuityText("Read-only",source,batched,"p","m",true)).toBe("Read-only");
+	});
+
 	it("chooses the actual latest completed same-channel exchange, not an empty newer runtime",()=>{
 		const empty={...source,id:"empty",harness:"agy",updatedAt:"2026-12-30T10:00:00Z"};
 		const emptyHistory={...history,sessionId:"empty",messages:[],turns:[]};
@@ -55,12 +63,13 @@ describe("provider continuity",()=>{
 	});
 });
 
-it("bounds API handoff to completed group receipts for the same member, scoped provider and project",()=>{
+it("sends only a completed same-member API receipt reference for group handoff",()=>{
  const base={id:"one",projectId:"scope",memberId:"m",providerId:"deepseek",status:"completed",createdAt:"2026-12-31T00:00:00Z",text:"API request"+CONTINUITY_MARKER+"nested",response:"API result"};
- const rows=[base,{...base,id:"two",status:"uncertain",response:"uncertain secret"},{...base,id:"three",memberId:"other",response:"other member"},{...base,id:"four",providerId:"other",createdAt:"2026-01-01T00:00:00Z",response:"other provider"},{...base,id:"five",projectId:"other",createdAt:"2026-01-01T00:00:00Z",response:"other project"}];
+ const rows=[base,{...base,id:"two",status:"uncertain",response:"uncertain secret"},{...base,id:"three",memberId:"other",response:"other member"},{...base,id:"four",providerId:"other",createdAt:"2026-12-30T00:00:00Z",response:"other provider"}];
  expect(latestAPIContinuity(rows,"m")?.id).toBe("one");
+ expect(()=>latestAPIContinuity([...rows,{...base,projectId:"other"}],"m")).toThrow();
  const wire=apiContinuityText("Read-only",rows,"m",true);
- expect(JSON.parse(wire.split(CONTINUITY_MARKER)[1])).toMatchObject({sourceReceipt:"one",sourceProvider:"deepseek",channel:"group",exchanges:[{request:"API request",response:"API result"}]});
+ expect(JSON.parse(wire.split(CONTINUITY_MARKER)[1])).toEqual({sourceReceipt:"one",sourceProvider:"deepseek",channel:"group"});
  expect(apiContinuityText("Read-only",rows,"m",false)).toBe("Read-only");
  expect(continuityText("🧪".repeat(1900),source,history,"p","m",true,8000).length).toBeGreaterThan(0);
  expect(new TextEncoder().encode(continuityText("🧪".repeat(1900),source,history,"p","m",true,8000)).length).toBeLessThanOrEqual(8000);

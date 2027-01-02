@@ -156,6 +156,29 @@ func TestRepositoryWorkspaceDeniedCheckAndUncertainCleanup(t *testing.T) {
 	}
 }
 
+func TestMacPythonSandboxRuntimeMapping(t *testing.T) {
+	profile := macPythonSandboxProfile([]string{"/System", "/usr/lib", "/usr/share", "/opt/homebrew/Cellar"}, "/private/fixture")
+	mapping := strings.Split(profile, "(allow file-map-executable")
+	if len(mapping) != 2 || !strings.Contains(mapping[1], `(subpath "/System")`) || !strings.Contains(mapping[1], `(subpath "/opt/homebrew/Cellar")`) {
+		t.Fatal("trusted runtime mapping missing")
+	}
+	if strings.Contains(mapping[1], "/private/fixture") || strings.Contains(mapping[1], "/usr/share") ||
+		!strings.Contains(profile, "(deny default)") || strings.Contains(profile, "(allow file-write") ||
+		strings.Contains(profile, "(allow network") {
+		t.Fatal("repository or network access broadened")
+	}
+	for _, tc := range []struct{ output, want string }{
+		{"sandbox-exec: sandbox_apply: Operation not permitted", "OS refused sandbox application"},
+		{"dyld: Library not loaded: /private/sensitive/path", "runtime library loading denied or unavailable"},
+		{"ModuleNotFoundError: No module named unittest", "Python standard library initialization failed"},
+		{"sandbox-exec: execvp() failed: Operation not permitted", "sandbox denied interpreter startup"},
+	} {
+		if got := macPythonProbeReason(tc.output, false, nil); got != tc.want {
+			t.Fatal(got)
+		}
+	}
+}
+
 func TestRepositorySandboxPython(t *testing.T) {
 	dir := t.TempDir()
 	if e := os.WriteFile(filepath.Join(dir, "test_fixture.py"), []byte("import unittest\nclass Case(unittest.TestCase):\n def test_value(self): self.assertEqual(1,1)\n"), 0600); e != nil {

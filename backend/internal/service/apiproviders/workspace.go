@@ -367,16 +367,17 @@ func sandboxPythonDiagnostic(ctx context.Context, dir string) (string, string) {
 		if err != nil {
 			return "blocked", "sandbox prerequisite unavailable"
 		}
-		profile := "(version 1) (deny default) (allow process-exec) (allow sysctl-read) (allow file-read-metadata) (allow file-read-data"
-		for _, p := range append(paths, realDir) {
-			profile += fmt.Sprintf(" (subpath %q)", p)
-		}
-		profile += " (literal \"/dev/null\") (literal \"/dev/urandom\"))"
+		profile := macPythonSandboxProfile(paths, realDir)
 		// Probe only trusted interpreter startup; never replay repository tests on another interpreter.
-		reason := "no trusted Python passed sandboxed startup"
-		for _, candidate := range []string{"/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"} {
-			resolved, err := filepath.EvalSymlinks(candidate)
+		var diagnostics []string
+		for _, candidate := range []struct{ path, label string }{
+			{"/opt/homebrew/bin/python3", "Homebrew-arm64"},
+			{"/usr/local/bin/python3", "Homebrew-or-framework"},
+			{"/usr/bin/python3", "Apple"},
+		} {
+			resolved, err := filepath.EvalSymlinks(candidate.path)
 			if err != nil {
+				diagnostics = append(diagnostics, candidate.label+": unavailable")
 				continue
 			}
 			trusted := false
@@ -387,6 +388,7 @@ func sandboxPythonDiagnostic(ctx context.Context, dir string) (string, string) {
 				}
 			}
 			if !trusted {
+				diagnostics = append(diagnostics, candidate.label+": outside trusted runtime paths")
 				continue
 			}
 			probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -394,11 +396,10 @@ func sandboxPythonDiagnostic(ctx context.Context, dir string) (string, string) {
 			probe.Dir = realDir
 			probe.Env = sandboxPythonEnv()
 			output, err := probe.CombinedOutput()
+			timeout := probeCtx.Err() != nil
 			cancel()
 			if err != nil {
-				if strings.Contains(string(output), "sandbox_apply") && strings.Contains(string(output), "Operation not permitted") {
-					reason = "macOS refused to apply the sandbox profile"
-				}
+				diagnostics = append(diagnostics, candidate.label+": "+macPythonProbeReason(string(output), timeout, err))
 				continue
 			}
 			cmd = exec.CommandContext(ctx, "/usr/bin/sandbox-exec", "-p", profile, resolved, "-I", "-B", "-S", "-c", pythonTest)
@@ -406,7 +407,7 @@ func sandboxPythonDiagnostic(ctx context.Context, dir string) (string, string) {
 			break
 		}
 		if cmd == nil {
-			return "blocked", reason
+			return "blocked", strings.Join(diagnostics, "; ")
 		}
 	default:
 		return "blocked", "sandbox prerequisite unavailable"
@@ -426,4 +427,45 @@ func sandboxPythonDiagnostic(ctx context.Context, dir string) (string, string) {
 
 func sandboxPythonEnv() []string {
 	return []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent", "LC_ALL=C", "PYTHONDONTWRITEBYTECODE=1"}
+}
+
+func macPythonSandboxProfile(paths []string, workspace string) string {
+	profile := "(version 1) (deny default) (allow process-exec) (allow sysctl-read) (allow file-read-metadata) (allow file-read-data"
+	for _, p := range paths {
+		profile += fmt.Sprintf(" (subpath %q)", p)
+	}
+	profile += fmt.Sprintf(" (subpath %q)", workspace)
+	profile += " (literal \"/dev/null\") (literal \"/dev/urandom\"))"
+	// dyld and Python extensions need executable mapping of trusted runtime libraries, not repository code.
+	profile += " (allow file-map-executable"
+	for _, p := range paths {
+		if p != "/usr/share" {
+			profile += fmt.Sprintf(" (subpath %q)", p)
+		}
+	}
+	return profile + ")"
+}
+
+func macPythonProbeReason(output string, timeout bool, err error) string {
+	if timeout {
+		return "startup timed out"
+	}
+	msg := strings.ToLower(output)
+	switch {
+	case strings.Contains(msg, "sandbox_apply") && strings.Contains(msg, "operation not permitted"):
+		return "OS refused sandbox application"
+	case strings.Contains(msg, "dyld") || strings.Contains(msg, "library not loaded") || strings.Contains(msg, "mapped file"):
+		return "runtime library loading denied or unavailable"
+	case strings.Contains(msg, "modulenotfounderror") || strings.Contains(msg, "fatal python error") || strings.Contains(msg, "importerror"):
+		return "Python standard library initialization failed"
+	case strings.Contains(msg, "operation not permitted") || strings.Contains(msg, "permission denied"):
+		return "sandbox denied interpreter startup"
+	case strings.Contains(msg, "sandbox-exec:"):
+		return "sandbox helper rejected startup"
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return fmt.Sprintf("startup exit code %d", exit.ExitCode())
+	}
+	return "could not launch interpreter"
 }

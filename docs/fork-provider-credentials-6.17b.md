@@ -81,3 +81,7 @@ new history and spending reservations; stop further sends and retain the
 current private profile for a reviewed recovery instead. Do not use
 rollback to reset budgets or resurrect retired credentials. No live
 credential migration or rollback is claimed by the test.
+
+The subsequent [6.17C routing candidate](fork-provider-routing-6.17c.md)
+branches from the locally validated 6.17B candidate. It introduces no additional
+credential migration; its automated gate includes all preceding checks.

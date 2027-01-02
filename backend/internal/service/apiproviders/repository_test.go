@@ -209,3 +209,40 @@ func TestRepositoryBudgetReservesAllRounds(t *testing.T) {
 		t.Fatal(e, calls)
 	}
 }
+
+func TestUnifiedRepositoryRoutingFiltersCapabilityBeforePreference(t *testing.T) {
+	ctx := context.Background()
+	root := repoFixture(t)
+	s := New(t.TempDir())
+	calls := 0
+	s.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "GET" {
+			// Flash is absent. The first advertised model cannot use tools.
+			// The valid repository model must be selected before ranking.
+			return mockResponse(`{"data":[{"id":"other-text"},{"id":"deepseek-v4-pro"}]}`), nil
+		}
+		calls++
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body["model"] != "deepseek-v4-pro" || body["reasoning_effort"] != "none" || body["tools"] == nil {
+			t.Fatal("incorrect repository dispatch")
+		}
+		return finalReply(), nil
+	})
+	if _, err := s.Save(ctx, SaveRequest{Provider: Provider{ID: "ds", Name: "DeepSeek", BaseURL: DeepSeekURL, Protocol: OpenAIChat, Enabled: true}, APIKey: "private-api-key"}); err != nil {
+		t.Fatal(err)
+	}
+	id := Identity{ID: "dev", Name: "Developer"}
+	req := repoReq("capability", id.ID, "read")
+	req.Model = "other-text"
+	if _, err := s.RunWithRepository(ctx, "project", id, req, root); !errors.Is(err, ErrUnavailable) || calls != 0 {
+		t.Fatal("incompatible model lock was ignored", err, calls)
+	}
+	req.Model, req.Effort = "", ""
+	r, err := s.RunWithRepository(ctx, "project", id, req, root)
+	if err != nil || r.Status != "completed" || r.Model != "deepseek-v4-pro" || r.Effort != "none" || calls != 1 {
+		t.Fatal(r, err, calls)
+	}
+}

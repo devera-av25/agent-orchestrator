@@ -33,7 +33,7 @@ for (const [root, name] of [[".", "openapi-typescript"], ["frontend", "electron-
   if (actual !== want) {console.error(name+": installed="+actual+" expected="+want+"; run npm ci in "+root);process.exit(1);}
 }
 NODE
-echo '=== Backend: policy, direct API, authentication and native choices ==='
+echo '=== Backend: shared catalog routing, direct API, authentication and native choices ==='
 (
   cd backend
   # Keep native fixture configuration out of the real home; retain the existing Go caches.

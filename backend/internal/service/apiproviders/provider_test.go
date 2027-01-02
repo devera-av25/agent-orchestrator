@@ -288,10 +288,10 @@ func TestProviderDefaultsBudgetWithAdvertisedBound(t *testing.T) {
 
 func TestProviderContinuityRouting(t *testing.T) {
 	marker := "\n\n[AO continuity context v1]\n"
-	p := Provider{BaseURL: DeepSeekURL, Models: []Model{{ID: "deepseek-flash", Efforts: []string{"none", "high"}}, {ID: "deepseek-v4-pro", Efforts: []string{"none", "high"}}}}
+	p := Provider{ID: "ds", BaseURL: DeepSeekURL, Protocol: OpenAIChat, Models: []Model{{ID: "deepseek-flash", Efforts: []string{"none", "high"}}, {ID: "deepseek-v4-pro", Efforts: []string{"none", "high"}}}}
 	id := Identity{ID: "m"}
-	req := Request{Text: "Recall value" + marker + "review architecture"}
-	model, effort, ok := selectModel(p, req)
+	req := Request{Text: "Recall value" + marker + "review architecture", AllowMetered: true}
+	model, effort, ok := selectModel(p, req, false)
 	if !ok || model.ID != "deepseek-flash" || effort != "none" {
 		t.Fatal("context changed route", model, effort)
 	}
@@ -340,5 +340,62 @@ func TestProviderDiscoveryCredentialEchoAndRestart(t *testing.T) {
 	st, err = restarted.read()
 	if err != nil || st.Providers[0].APIKey != "" {
 		t.Fatal("credential not removed")
+	}
+}
+
+func TestUnifiedMeteredRoutesDoNotCrossAccountOrBillingBoundary(t *testing.T) {
+	ctx := context.Background()
+	s := New(t.TempDir())
+	calls := 0
+	s.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "GET" {
+			if r.URL.Host == "api.deepseek.com" {
+				return mockResponse(`{"data":[{"id":"deepseek-flash","effort":{"supported_levels":["low","high"]}},{"id":"deepseek-v4-pro"}]}`), nil
+			}
+			// A compatible endpoint can use the same name as a native
+			// model or DeepSeek model, but cannot acquire its capabilities.
+			return mockResponse(`{"data":[{"id":"deepseek-flash","effort":{"supported_levels":["high"]}}]}`), nil
+		}
+		calls++
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if calls != 1 || r.URL.Host != "api.deepseek.com" || r.Header.Get("Authorization") != "Bearer ds-fixture-token" ||
+			body["model"] != "deepseek-v4-pro" || body["reasoning_effort"] != "max" {
+			t.Fatal("incorrect dispatch")
+		}
+		return finalReply(), nil
+	})
+	for _, p := range []SaveRequest{
+		{Provider: Provider{ID: "codex", Name: "Metered Codex alias", BaseURL: "https://example.invalid/v1", Protocol: OpenAIChat, Enabled: true}, APIKey: "generic-fixture-token"},
+		{Provider: Provider{ID: "ds", Name: "DeepSeek", BaseURL: DeepSeekURL, Protocol: OpenAIChat, Enabled: true}, APIKey: "ds-fixture-token"},
+	} {
+		if _, err := s.Save(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := Identity{ID: "qa", Name: "QA"}
+	req := Request{ID: "route", MemberID: id.ID, Text: "hello", ProviderID: "codex", Model: "deepseek-flash", Effort: "high"}
+	if _, err := s.Run(ctx, "project", id, req); !errors.Is(err, ErrInvalid) || calls != 0 {
+		t.Fatal("paid request without consent", err, calls)
+	}
+	req.AllowMetered = true
+	if _, err := s.Run(ctx, "project", id, req); !errors.Is(err, ErrUnavailable) || calls != 0 {
+		t.Fatal("locked account fell through or gained reasoning support", err, calls)
+	}
+	req.Effort = ""
+	req.Model = "deepseek-v4-pro"
+	if _, err := s.Run(ctx, "project", id, req); !errors.Is(err, ErrUnavailable) || calls != 0 {
+		t.Fatal("locked model fell through", err, calls)
+	}
+	req.ProviderID, req.Model, req.Effort = "", "", "max"
+	receipt, err := s.Run(ctx, "project", id, req)
+	if err != nil || receipt.ProviderID != "ds" || receipt.Model != "deepseek-v4-pro" || receipt.Effort != "max" || receipt.Status != "completed" || calls != 1 {
+		t.Fatal("dynamic account with independent effort lock", receipt, err, calls)
+	}
+	history, err := s.History("project")
+	if err != nil || len(history.Receipts) != 1 {
+		t.Fatal("rejected routes must not reserve a paid request", err)
 	}
 }

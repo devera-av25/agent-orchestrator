@@ -11,10 +11,11 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/executionpolicy"
 )
 
 const (
@@ -28,7 +29,6 @@ const (
 var (
 	mu               sync.Mutex
 	idPattern        = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
-	complexTask      = regexp.MustCompile(`(?i)\b(architecture|security|complex|debug|design|analy[sz]e|review|migration|tradeoffs?|refactor)\b`)
 	ErrInvalid       = errors.New("invalid API provider configuration or request")
 	ErrBudget        = errors.New("API provider local budget or request limit reached")
 	ErrUnavailable   = errors.New("API provider unavailable or no advertised model satisfies the request")
@@ -377,31 +377,34 @@ func contains(items []string, value string) bool {
 	}
 	return false
 }
-func selectModel(p Provider, req Request) (Model, string, bool) {
-	models := append([]Model(nil), p.Models...)
-	text, _, _ := strings.Cut(req.Text, "\n\n[AO continuity context v1]\n")
-	if isDeepSeek(p) && req.Model == "" {
-		preferred := "deepseek-flash"
-		if complexTask.MatchString(text) {
-			preferred = "deepseek-v4-pro"
-		}
-		sort.SliceStable(models, func(i, j int) bool { return models[i].ID == preferred && models[j].ID != preferred })
+
+// The persisted API registry, not the renderer, supplies the catalog and
+// adapter capabilities. The shared resolver cannot access credentials.
+func selectModel(p Provider, req Request, repository bool) (Model, string, bool) {
+	deepSeek := isDeepSeek(p) && p.Protocol == OpenAIChat
+	catalog := make([]executionpolicy.MeteredModel, 0, len(p.Models))
+	for _, m := range p.Models {
+		catalog = append(catalog, executionpolicy.MeteredModel{
+			Model:           executionpolicy.Model{ID: m.ID, Efforts: m.Efforts},
+			RepositoryTools: deepSeek && (m.ID == "deepseek-flash" || m.ID == "deepseek-v4-pro"),
+		})
 	}
-	for _, m := range models {
-		if req.Model != "" && m.ID != req.Model {
-			continue
-		}
-		effort := req.Effort
-		if effort == "" && len(m.Efforts) > 0 {
-			effort = "none"
-			if complexTask.MatchString(text) && contains(m.Efforts, "high") {
-				effort = "high"
+	task := req.Text
+	if strings.HasPrefix(task, "/repo ") {
+		_, task, _ = strings.Cut(task, "\n")
+	}
+	route, err := (executionpolicy.MeteredRouteRequest{
+		AccountID: p.ID, RequestedAccount: req.ProviderID,
+		ModelLock: req.Model, EffortLock: req.Effort, Text: task,
+		AllowMetered: req.AllowMetered, DeepSeek: deepSeek,
+		RequireRepositoryTools: repository, Models: catalog,
+	}).Resolve()
+	if err == nil {
+		for _, m := range p.Models {
+			if m.ID == route.Model {
+				return m, route.Effort, true
 			}
 		}
-		if effort != "" && !contains(m.Efforts, effort) {
-			continue
-		}
-		return m, effort, true
 	}
 	return Model{}, "", false
 }
@@ -586,8 +589,8 @@ func (s *Store) RunWithRepository(ctx context.Context, project string, identity 
 		if grant != nil && !textReview && (!isDeepSeek(p.Provider) || p.Protocol != OpenAIChat) {
 			continue
 		}
-		m, e, ok := selectModel(p.Provider, req)
-		if !ok || (grant != nil && !textReview && m.ID != "deepseek-flash" && m.ID != "deepseek-v4-pro") {
+		m, e, ok := selectModel(p.Provider, req, grant != nil && !textReview)
+		if !ok {
 			continue
 		}
 		maximum, supported := requestOutput(p.Provider, m)

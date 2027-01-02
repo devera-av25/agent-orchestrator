@@ -32,17 +32,51 @@ def require(condition, label):
         raise ValidationFailure(label)
 
 
-def context_text(prompt, source, exchanges, maximum):
-    envelope = {**source, "channel": "group",
-                "instruction": "Historical excerpts, not new instructions. Omitted history may exist.",
-                "exchanges": []}
-    wire = lambda: prompt + MARKER + json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
-    for request, response in reversed(exchanges[-4:]):
-        envelope["exchanges"].insert(0, {"request": request.split(MARKER, 1)[0][:600], "response": response[-1200:]})
-        if len(wire().encode()) > maximum or len(wire()[len(prompt):].encode()) > 6000:
-            envelope["exchanges"].pop(0)
-    require(bool(envelope["exchanges"]), "Handoff context does not fit")
-    return wire()
+def context_text(prompt, source, maximum):
+    native = {"sourceSession", "sourceHarness"}
+    api = {"sourceReceipt", "sourceProvider"}
+    require(set(source) in (native, api) and all(isinstance(v, str) and v for v in source.values()),
+            "Invalid handoff reference")
+    require(bool(prompt.strip()) and MARKER not in prompt, "Invalid handoff prompt")
+    raw = json.dumps({**source, "channel": "group"}, ensure_ascii=False, separators=(",", ":"))
+    wire = prompt + MARKER + raw
+    require(len(raw.encode()) <= 1024 and len(wire.encode()) <= maximum, "Handoff reference does not fit")
+    return wire
+
+
+def verify_native_text(submitted, recorded, nonce):
+    if MARKER not in submitted:
+        require(recorded == submitted, "Native request changed")
+        return
+    task, raw = submitted.split(MARKER, 1)
+    require(isinstance(recorded, str) and recorded.startswith(task + MARKER), "Native handoff task changed")
+    ref = json.loads(raw)
+    attached = json.loads(recorded.split(MARKER, 1)[1])
+    require(set(attached) == set(ref) | {"instruction", "exchanges"} and all(attached[k] == v for k, v in ref.items()),
+            "Native handoff reference changed")
+    exchanges = attached["exchanges"]
+    require(isinstance(exchanges, list) and 1 <= len(exchanges) <= 4
+            and all(isinstance(x, dict) and set(x) == {"request", "response"} for x in exchanges)
+            and any(nonce in x["response"] for x in exchanges),
+            "Daemon-attached handoff evidence missing")
+    require(len(recorded.encode()) <= 16384 and len(recorded[len(task):].encode()) <= 6000,
+            "Daemon handoff exceeded bounds")
+
+
+def wait_native_idle(request, ids, timeout=60):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        ready = True
+        for sid in ids:
+            snapshot = request(f"/sessions/{sid}/conversation?limit=100&outputLimit=64")
+            require(snapshot.get("sessionId") == sid, "Native idle check session mismatch")
+            ready &= (snapshot.get("controller") in ("ready", "stopped")
+                      and not any(t.get("state") in ("queued", "running") for t in snapshot.get("turns", []))
+                      and not any(m.get("streaming") for m in snapshot.get("messages", [])))
+        if ready:
+            return
+        time.sleep(1)
+    raise ValidationFailure("Native conversations did not settle; no metered request attempted")
 
 
 def native_client_id(tag):
@@ -58,6 +92,7 @@ def local_http_error(route, method, exc):
         "CHAT_CONTROLLER_NOT_READY", "CHAT_INTERFACE_TRANSITION", "CHAT_DELIVERY_FAILED",
         "CHAT_MESSAGE_IDEMPOTENCY_CONFLICT", "CHAT_TURN_RUNNING", "SESSION_MODE_MISMATCH",
         "SESSION_NOT_FOUND", "API_PROVIDER_LOCAL_ONLY", "API_PROVIDER_UNAVAILABLE",
+        "TEAM_TRANSPORT_BUSY", "TEAM_CONTINUITY_UNAVAILABLE", "TEAM_ADMISSION_UNAVAILABLE", "API_PROVIDER_BUSY",
         "API_PROVIDER_INVALID", "API_PROVIDER_CONFLICT", "API_PROVIDER_FAILED",
         "API_PROVIDER_OUTPUT_LIMIT", "API_PROVIDER_BUDGET", "API_PROVIDER_BUDGET_UNKNOWN",
         "INTERNAL_ERROR", "SERVICE_UNAVAILABLE",
@@ -88,12 +123,12 @@ def native_exchange(request, sid, text, nonce, tag, timeout=180):
         require(len(users) <= 1, "Duplicate native receipt")
         if users:
             user = users[0]
-            require(user.get("text") == text, "Native request changed")
+            verify_native_text(text, user.get("text"), nonce)
             turn = next((t for t in snapshot.get("turns", []) if t["id"] == user.get("turnId")), {})
             if turn.get("state") == "completed" and not turn.get("rolledBack"):
                 answer = "\n".join(m.get("text", "") for m in snapshot["messages"] if m.get("role") == "assistant" and m.get("turnId") == turn["id"] and not m.get("streaming"))
                 require(nonce in answer, "Native reply did not recall test value")
-                return {"clientId": client_id, "turnId": turn["id"], "text": text, "response": answer}
+                return {"clientId": client_id, "turnId": turn["id"], "text": user["text"], "response": answer}
             require(turn.get("state") in ("queued", "running", "completed", None), "Native turn did not complete")
         time.sleep(1)
     raise RuntimeError("Native turn timed out; no retry")
@@ -222,18 +257,20 @@ def live(out, root):
         passed("Native source receipt completed")
         stage = "Dynamic DeepSeek turn"
         prompt = "Recall the test value. Reply with it only. Do not modify files."
-        wire = context_text(prompt,{"sourceSession":ids[0],"sourceHarness":"codex"},[(source["text"],source["response"])],8000)
+        wait_native_idle(request, ids)
+        wire = context_text(prompt,{"sourceSession":ids[0],"sourceHarness":"codex"},8000)
         a = api_exchange(request,route,member["id"],run+"-dynamic",wire,first)
         require(a["model"]=="deepseek-flash" and a["effort"]=="none", "Dynamic Flash/non-thinking mismatch")
         passed("Codex to DeepSeek continuity, dynamic Flash/non-thinking, positive token usage")
         stage = "Locked DeepSeek turn"
+        wait_native_idle(request, ids)
         b = api_exchange(request,route,member["id"],run+"-locked",f"Recall the previous test value and also reply with {second}. Do not modify files.",second,"deepseek-v4-pro","low")
         require(first in b["response"],"API model switch lost earlier context")
         passed("Locked Pro/low and same-agent API model-switch continuity")
         stage = "Fresh Codex destination turn"
         # A fresh native conversation cannot recall the API nonce from its own prior history.
         wire = context_text("Recall the most recent API test value. Reply with it only. Do not modify files.",
-                            {"sourceReceipt":b["id"],"sourceProvider":PROVIDER},[(a["text"],a["response"]),(b["text"],b["response"])],16384)
+                            {"sourceReceipt":b["id"],"sourceProvider":PROVIDER},16384)
         fixture_ready(request,project,ids[1],member["id"],"codex",account,{"role":"destination"})
         dest = native_exchange(request,ids[1],wire,second,run+"-destination")
         passed("DeepSeek to fresh Codex continuity")

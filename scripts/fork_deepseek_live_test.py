@@ -8,19 +8,46 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
-from fork_deepseek_live import MARKER, PROVIDER, MAX_OUTPUT_TOKENS, ESTIMATE_RATE_MICROS, ESTIMATE_BUDGET_MICROS, api_exchange, connect_deepseek, context_text, native_exchange, native_client_id, local_http_error
+from fork_deepseek_live import MARKER, PROVIDER, MAX_OUTPUT_TOKENS, ESTIMATE_RATE_MICROS, ESTIMATE_BUDGET_MICROS, api_exchange, connect_deepseek, context_text, native_exchange, native_client_id, local_http_error, verify_native_text, wait_native_idle
 
 class DeepSeekAcceptanceTest(unittest.TestCase):
     def test_bounded_handoff(self):
-        text = context_text("recall", {"sourceSession":"s","sourceHarness":"codex"},
-                            [("old"+MARKER+"secret", "answer")] * 10, 8000)
-        envelope = json.loads(text.split(MARKER,1)[1])
-        self.assertEqual(envelope["channel"], "group")
-        self.assertEqual(len(envelope["exchanges"]), 4)
-        self.assertNotIn("secret",text)
-        self.assertLessEqual(len(text.encode()),8000)
+        for ref in ({"sourceSession":"s","sourceHarness":"codex"},
+                    {"sourceReceipt":"r","sourceProvider":PROVIDER}):
+            text = context_text("recall", ref, 8000)
+            self.assertEqual(json.loads(text.split(MARKER,1)[1]), {**ref, "channel":"group"})
+            self.assertLessEqual(len(text.encode()),8000)
         with self.assertRaises(RuntimeError):
-            context_text("🧪"*2000, {"sourceSession":"s"}, [("a","b")],8000)
+            context_text("🧪"*2000, {"sourceSession":"s","sourceHarness":"codex"}, 8000)
+        with self.assertRaises(RuntimeError):
+            context_text("recall", {"sourceSession":"s","sourceHarness":"codex","exchanges":[]}, 8000)
+        with self.assertRaises(RuntimeError):
+            context_text("recall", {"sourceSession":"s"}, 8000)
+
+    def test_daemon_attached_native_handoff(self):
+        ref = {"sourceReceipt":"r","sourceProvider":PROVIDER,"channel":"group"}
+        text = context_text("recall", {"sourceReceipt":"r","sourceProvider":PROVIDER}, 16384)
+        good = {**ref, "instruction":"Historical excerpts", "exchanges":[{"request":"prior","response":"nonce"}]}
+        recorded = "recall"+MARKER+json.dumps(good)
+        verify_native_text(text, recorded, "nonce")
+        for invalid in (text, "recall"+MARKER+json.dumps({**good,"sourceReceipt":"other"}),
+                        "recall"+MARKER+json.dumps({**good,"exchanges":[{"request":"nonce","response":"other"}]})):
+            with self.assertRaises(RuntimeError):
+                verify_native_text(text, invalid, "nonce")
+
+    def test_wait_native_idle_never_posts(self):
+        rows = iter([{"sessionId":"s","controller":"busy","turns":[]},
+                     {"sessionId":"s","controller":"ready","turns":[{"state":"running"}]},
+                     {"sessionId":"s","controller":"ready","turns":[],"messages":[{"streaming":True}]},
+                     {"sessionId":"s","controller":"ready","turns":[]}])
+        calls = []
+        def fake(route):
+            calls.append(route)
+            return next(rows)
+        with patch("fork_deepseek_live.time.sleep"):
+            wait_native_idle(fake, ["s"])
+        self.assertEqual(len(calls), 4)
+        self.assertTrue(all(route.startswith("/sessions/s/conversation?") for route in calls))
 
     def test_api_uncertainty_never_retries(self):
         calls = []
@@ -129,12 +156,12 @@ class DeepSeekAcceptanceTest(unittest.TestCase):
         self.assertIsNone(re.fullmatch(pattern, run + "-source"))
 
     def test_http_error_only_exports_allowlisted_code(self):
-        for code in ("TEAM_MESSAGE_UNAVAILABLE", "PRIVATE_KEY_EXAMPLE", ["invalid"], None):
+        for code in ("TEAM_MESSAGE_UNAVAILABLE", "TEAM_CONTINUITY_UNAVAILABLE", "TEAM_TRANSPORT_BUSY", "PRIVATE_KEY_EXAMPLE", ["invalid"], None):
             with self.subTest(code=code):
                 body = json.dumps({"code":code,"message":"secret-token","details":{"private":"private-prompt"}})
                 error = HTTPError("http://localhost", 409, "private reason", {}, io.BytesIO(body.encode()))
                 detail = str(local_http_error("/sessions/s/conversation/messages?secret-query", "POST", error))
                 self.assertEqual(detail, "Local API POST /sessions/s/conversation/messages HTTP 409" +
-                                 (" [TEAM_MESSAGE_UNAVAILABLE]" if code == "TEAM_MESSAGE_UNAVAILABLE" else ""))
+                                 (" ["+code+"]" if code in ("TEAM_MESSAGE_UNAVAILABLE", "TEAM_CONTINUITY_UNAVAILABLE", "TEAM_TRANSPORT_BUSY") else ""))
         error = HTTPError("http://localhost", 502, "private reason", {}, io.BytesIO(b"not-json"))
         self.assertEqual(str(local_http_error("/route", "GET", error)), "Local API GET /route HTTP 502")

@@ -107,7 +107,8 @@ type Receipt struct {
 	RequestedEffort   string `json:"requestedEffort"`
 }
 type History struct {
-	Receipts []Receipt `json:"receipts"`
+	Receipts []Receipt    `json:"receipts"`
+	Usage    UsageSummary `json:"usage"`
 }
 type state struct {
 	Version   int              `json:"version"`
@@ -166,6 +167,7 @@ func (s *Store) History(project string) (History, error) {
 			out.Receipts = append(out.Receipts, s.receiptView(r))
 		}
 	}
+	out.Usage = projectUsage(out.Receipts)
 	if len(out.Receipts) > 100 {
 		out.Receipts = out.Receipts[len(out.Receipts)-100:]
 	}
@@ -745,22 +747,16 @@ func (s *Store) RunWithRepository(ctx context.Context, project string, identity 
 		answer, in, out, callErr = s.complete(ctx, chosen, model.ID, effort, maxOut, messages)
 	}
 	r.Status = "uncertain"
-	if snapshot != nil && in >= 0 && out >= 0 && in <= 40000000 && out <= 40000000 {
+	if validReportedTokens(in, out) {
 		r.InputTokens, r.OutputTokens = in, out
 		r.EstimatedMicros = estimatedCost(in, out, chosen.Provider)
 		if r.EstimatedMicros > r.ReservedMicros {
 			r.ReservedMicros = r.EstimatedMicros
 		}
 	}
-	if callErr == nil && in >= 0 && out >= 0 && in+out > 0 && in <= 10000000 && out <= 10000000 {
+	if callErr == nil && validReportedTokens(in, out) && in <= 10000000 && out <= 10000000 {
 		r.Status = "completed"
 		r.Response = strings.ReplaceAll(answer, chosen.APIKey, "[redacted]")
-		r.InputTokens = in
-		r.OutputTokens = out
-		r.EstimatedMicros = estimatedCost(in, out, chosen.Provider)
-		if r.EstimatedMicros > r.ReservedMicros {
-			r.ReservedMicros = r.EstimatedMicros
-		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -790,10 +786,10 @@ func (s *Store) complete(ctx context.Context, p storedProvider, model, effort st
 				Text string `json:"text"`
 			} `json:"content"`
 			Usage struct {
-				Input      int64 `json:"input_tokens"`
-				Output     int64 `json:"output_tokens"`
-				CacheRead  int64 `json:"cache_read_input_tokens"`
-				CacheWrite int64 `json:"cache_creation_input_tokens"`
+				Input      *int64 `json:"input_tokens"`
+				Output     *int64 `json:"output_tokens"`
+				CacheRead  int64  `json:"cache_read_input_tokens"`
+				CacheWrite int64  `json:"cache_creation_input_tokens"`
 			} `json:"usage"`
 		}
 		if err := s.call(ctx, p, http.MethodPost, "/messages", body, &res); err != nil {
@@ -805,10 +801,18 @@ func (s *Store) complete(ctx context.Context, p storedProvider, model, effort st
 				answer += b.Text
 			}
 		}
-		if answer == "" {
+		u := res.Usage
+		if u.Input == nil || u.Output == nil || *u.Input < 0 || *u.Input > 10000000 || u.CacheRead < 0 || u.CacheRead > 10000000 || u.CacheWrite < 0 || u.CacheWrite > 10000000 {
 			return "", 0, 0, ErrProvider
 		}
-		return answer, res.Usage.Input + res.Usage.CacheRead + res.Usage.CacheWrite, res.Usage.Output, nil
+		in := *u.Input + u.CacheRead + u.CacheWrite
+		if !validReportedTokens(in, *u.Output) || in > 10000000 || *u.Output > 10000000 {
+			return "", 0, 0, ErrProvider
+		}
+		if answer == "" {
+			return "", in, *u.Output, ErrProvider
+		}
+		return answer, in, *u.Output, nil
 	}
 	body["stream"] = false
 	if effort != "" && isDeepSeek(p.Provider) {
@@ -826,15 +830,18 @@ func (s *Store) complete(ctx context.Context, p storedProvider, model, effort st
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
-			Input  int64 `json:"prompt_tokens"`
-			Output int64 `json:"completion_tokens"`
+			Input  *int64 `json:"prompt_tokens"`
+			Output *int64 `json:"completion_tokens"`
 		} `json:"usage"`
 	}
 	if err := s.call(ctx, p, http.MethodPost, "/chat/completions", body, &res); err != nil {
 		return "", 0, 0, err
 	}
-	if len(res.Choices) == 0 || res.Choices[0].Message.Content == "" {
+	if res.Usage.Input == nil || res.Usage.Output == nil || !validReportedTokens(*res.Usage.Input, *res.Usage.Output) || *res.Usage.Input > 10000000 || *res.Usage.Output > 10000000 {
 		return "", 0, 0, ErrProvider
 	}
-	return res.Choices[0].Message.Content, res.Usage.Input, res.Usage.Output, nil
+	if len(res.Choices) == 0 || res.Choices[0].Message.Content == "" {
+		return "", *res.Usage.Input, *res.Usage.Output, ErrProvider
+	}
+	return res.Choices[0].Message.Content, *res.Usage.Input, *res.Usage.Output, nil
 }

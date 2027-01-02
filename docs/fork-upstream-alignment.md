@@ -183,6 +183,9 @@ The [6.18C cross-transport admission candidate](fork-cross-transport-admission-6
 records the full 6.18B offline pass and protects explicit team dispatches
 with a shared daemon admission gate. Remaining lifecycle convergence and
 ordinary native session entry points are outside that boundary.
+The [6.19A usage accounting candidate](fork-usage-accounting-6.19a.md)
+records the full 6.18C offline pass and exposes complete project-scoped
+direct API receipt totals. Native usage panel integration follows in 6.19B.
 
 See the [6.16 integration decision record](fork-upstream-sync-6.16.md) for the
 pinned sync, dispositions and completed acceptance checks. After verification

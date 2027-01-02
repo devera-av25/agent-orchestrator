@@ -298,18 +298,18 @@ func (s *Store) completeRepository(ctx context.Context, p storedProvider, model,
 				Finish  string      `json:"finish_reason"`
 			} `json:"choices"`
 			Usage struct {
-				Input  int64 `json:"prompt_tokens"`
-				Output int64 `json:"completion_tokens"`
+				Input  *int64 `json:"prompt_tokens"`
+				Output *int64 `json:"completion_tokens"`
 			} `json:"usage"`
 		}
 		if err = s.call(ctx, p, http.MethodPost, "/chat/completions", body, &res); err != nil {
 			return "", in, out, err
 		}
-		if res.Usage.Input < 0 || res.Usage.Output < 0 || res.Usage.Input+res.Usage.Output <= 0 || res.Usage.Input > 10000000 || res.Usage.Output > 10000000 {
+		if res.Usage.Input == nil || res.Usage.Output == nil || !validReportedTokens(*res.Usage.Input, *res.Usage.Output) || *res.Usage.Input > 10000000 || *res.Usage.Output > 10000000 {
 			return "", in, out, ErrProvider
 		}
-		in += res.Usage.Input
-		out += res.Usage.Output
+		in += *res.Usage.Input
+		out += *res.Usage.Output
 		if len(res.Choices) != 1 {
 			return "", in, out, ErrProvider
 		}

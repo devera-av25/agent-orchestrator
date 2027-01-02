@@ -28246,8 +28246,11 @@ components:
           items:
             $ref: '#/components/schemas/ApiprovidersReceipt'
           type: array
+        usage:
+          $ref: '#/components/schemas/ApiprovidersUsageSummary'
       required:
       - receipts
+      - usage
       type: object
     ApiprovidersModel:
       properties:
@@ -28411,6 +28414,85 @@ components:
       required:
       - provider
       - apiKey
+      type: object
+    ApiprovidersUsageRow:
+      properties:
+        day:
+          type: string
+        memberId:
+          type: string
+        model:
+          type: string
+        providerId:
+          type: string
+        totals:
+          $ref: '#/components/schemas/ApiprovidersUsageTotals'
+      required:
+      - day
+      - memberId
+      - providerId
+      - model
+      - totals
+      type: object
+    ApiprovidersUsageSummary:
+      properties:
+        rows:
+          items:
+            $ref: '#/components/schemas/ApiprovidersUsageRow'
+          type: array
+        totals:
+          $ref: '#/components/schemas/ApiprovidersUsageTotals'
+      required:
+      - totals
+      - rows
+      type: object
+    ApiprovidersUsageTotals:
+      properties:
+        completedReceipts:
+          format: int64
+          type: integer
+        estimatedMicros:
+          format: int64
+          type: integer
+        incompleteUsageReceipts:
+          format: int64
+          type: integer
+        inputTokens:
+          format: int64
+          type: integer
+        outputTokens:
+          format: int64
+          type: integer
+        outstandingReservationMicros:
+          format: int64
+          type: integer
+        pendingReceipts:
+          format: int64
+          type: integer
+        receipts:
+          format: int64
+          type: integer
+        uncertainReceipts:
+          format: int64
+          type: integer
+        unknownEstimateReceipts:
+          format: int64
+          type: integer
+        unknownReservationReceipts:
+          format: int64
+          type: integer
+      required:
+      - receipts
+      - completedReceipts
+      - pendingReceipts
+      - uncertainReceipts
+      - inputTokens
+      - outputTokens
+      - incompleteUsageReceipts
+      - estimatedMicros
+      - unknownEstimateReceipts
+      - outstandingReservationMicros
+      - unknownReservationReceipts
       type: object
     AppMemoryResponse:
       properties:

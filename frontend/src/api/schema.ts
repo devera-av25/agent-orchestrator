@@ -9164,6 +9164,7 @@ export interface components {
         };
         ApiprovidersHistory: {
             receipts: components["schemas"]["ApiprovidersReceipt"][];
+            usage: components["schemas"]["ApiprovidersUsageSummary"];
         };
         ApiprovidersModel: {
             efforts: string[];
@@ -9225,6 +9226,41 @@ export interface components {
         ApiprovidersSaveRequest: {
             apiKey: string;
             provider: components["schemas"]["ApiprovidersProvider"];
+        };
+        ApiprovidersUsageRow: {
+            day: string;
+            memberId: string;
+            model: string;
+            providerId: string;
+            totals: components["schemas"]["ApiprovidersUsageTotals"];
+        };
+        ApiprovidersUsageSummary: {
+            rows: components["schemas"]["ApiprovidersUsageRow"][];
+            totals: components["schemas"]["ApiprovidersUsageTotals"];
+        };
+        ApiprovidersUsageTotals: {
+            /** Format: int64 */
+            completedReceipts: number;
+            /** Format: int64 */
+            estimatedMicros: number;
+            /** Format: int64 */
+            incompleteUsageReceipts: number;
+            /** Format: int64 */
+            inputTokens: number;
+            /** Format: int64 */
+            outputTokens: number;
+            /** Format: int64 */
+            outstandingReservationMicros: number;
+            /** Format: int64 */
+            pendingReceipts: number;
+            /** Format: int64 */
+            receipts: number;
+            /** Format: int64 */
+            uncertainReceipts: number;
+            /** Format: int64 */
+            unknownEstimateReceipts: number;
+            /** Format: int64 */
+            unknownReservationReceipts: number;
         };
         AppMemoryResponse: {
             /** @description False when there was no earlier sample to measure against: cpuPercent is unknown, not zero. */

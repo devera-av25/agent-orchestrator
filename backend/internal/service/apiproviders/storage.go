@@ -63,6 +63,14 @@ func (s *Store) readDisk() (diskState, bool, error) {
 		(st.Version == registryVersion && (st.Providers == nil || st.Receipts == nil)) {
 		return diskState{}, false, ErrUnavailable
 	}
+	seenReceipts := make(map[[2]string]bool)
+	for _, r := range st.Receipts {
+		key := [2]string{r.ProjectID, r.ID}
+		if seenReceipts[key] {
+			return diskState{}, false, ErrUnavailable
+		}
+		seenReceipts[key] = true
+	}
 	return st, true, nil
 }
 

@@ -493,6 +493,9 @@ func TestDirectLifecycleSerializesProjectMemberAndReplaysReceipt(t *testing.T) {
 	if err != nil || len(history.Receipts) != 1 || history.Receipts[0].Status != "pending" || history.Receipts[0].ReservedMicros <= 0 {
 		t.Fatal("live reservation missing", history, err)
 	}
+	if u := history.Usage.Totals; u.PendingReceipts != 1 || u.EstimatedMicros != 0 || u.OutstandingReservationMicros != history.Receipts[0].ReservedMicros || u.IncompleteUsageReceipts != 1 {
+		t.Fatal("pending reservation counted as spent or missing", u)
+	}
 	if r, err := other.Run(ctx, "project", identity, req); err != nil || r != history.Receipts[0] || calls.Load() != 1 {
 		t.Fatal("in-flight retry must recover the same receipt", r, err, calls.Load())
 	}
@@ -535,6 +538,9 @@ func TestDirectLifecycleSerializesProjectMemberAndReplaysReceipt(t *testing.T) {
 	}
 	if r, err := other.Run(ctx, "project", identity, req); err != nil || r.Status != "completed" || calls.Load() != 3 {
 		t.Fatal("completed replay must not dispatch", r, err, calls.Load())
+	}
+	if h, err := other.History("project"); err != nil || h.Usage.Totals.Receipts != 2 || h.Usage.Totals.CompletedReceipts != 2 || h.Usage.Totals.InputTokens != 40 || h.Usage.Totals.OutputTokens != 14 || h.Usage.Totals.OutstandingReservationMicros != 0 {
+		t.Fatal("completed retry double counted or reservation remained", h.Usage, err)
 	}
 	if r, err := other.Run(ctx, "project", identity, next); err != nil || r.Status != "completed" || calls.Load() != 4 {
 		t.Fatal("member remained busy after completion", r, err, calls.Load())
@@ -704,5 +710,91 @@ func TestReceiptContinuityScope(t *testing.T) {
 	defer func() { mu.Lock(); delete(activeTurns, s.turnScope("own", "qa")); mu.Unlock() }()
 	if _, err := s.ReceiptContinuity("own", "qa", ref); !errors.Is(err, teamidentity.ErrContinuity) {
 		t.Fatal("busy source accepted", err)
+	}
+}
+
+func TestProjectUsageFullLedgerAndRestart(t *testing.T) {
+	s := New(t.TempDir())
+	day := "2027-01-02T23:59:00-01:00"
+	var receipts []Receipt
+	for i := range 105 {
+		receipts = append(receipts, Receipt{ID: fmt.Sprintf("r%d", i), ProjectID: "p", MemberID: "qa", ProviderID: "api", Model: "text", Status: "completed", CreatedAt: day, InputTokens: 10, OutputTokens: 2, EstimatedMicros: 7, ReservedMicros: 50})
+	}
+	receipts = append(receipts,
+		Receipt{ID: "pending", ProjectID: "p", MemberID: "dev", ProviderID: "api", Model: "text", Status: "pending", CreatedAt: day, ReservedMicros: 80},
+		Receipt{ID: "partial", ProjectID: "p", MemberID: "dev", ProviderID: "api", Model: "text", Status: "uncertain", CreatedAt: day, InputTokens: 3, OutputTokens: 1, EstimatedMicros: 5, ReservedMicros: 40},
+		Receipt{ID: "unknown-price", ProjectID: "p", MemberID: "qa", ProviderID: "other", Model: "text", Status: "completed", CreatedAt: day, InputTokens: 4, OutputTokens: 2},
+		Receipt{ID: "unknown-reservation", ProjectID: "p", MemberID: "dev", ProviderID: "other", Model: "other", Status: "uncertain"},
+		Receipt{ID: "r0", ProjectID: "foreign", Status: "completed", InputTokens: 100, OutputTokens: 100, EstimatedMicros: 100})
+	if err := s.write(state{Receipts: receipts}); err != nil {
+		t.Fatal(err)
+	}
+	// An orphaned pending receipt is uncertainty, not a new execution.
+	h, err := New(s.dir).History("p")
+	if err != nil || len(h.Receipts) != 100 {
+		t.Fatal("history window", len(h.Receipts), err)
+	}
+	want := UsageTotals{Receipts: 109, CompletedReceipts: 106, UncertainReceipts: 3, InputTokens: 1057, OutputTokens: 213, IncompleteUsageReceipts: 3, EstimatedMicros: 740, UnknownEstimateReceipts: 3, OutstandingReservationMicros: 120, UnknownReservationReceipts: 1}
+	if h.Usage.Totals != want {
+		t.Fatalf("full ledger totals: got %+v want %+v", h.Usage.Totals, want)
+	}
+	if len(h.Usage.Rows) != 4 || h.Usage.Rows[0].Day != "" || h.Usage.Rows[1].Day != "2027-01-03" {
+		t.Fatal(h.Usage.Rows)
+	}
+	var recombined UsageTotals
+	for _, row := range h.Usage.Rows {
+		recombined.Receipts += row.Totals.Receipts
+		recombined.InputTokens += row.Totals.InputTokens
+		recombined.OutputTokens += row.Totals.OutputTokens
+		recombined.EstimatedMicros += row.Totals.EstimatedMicros
+	}
+	if recombined.Receipts != want.Receipts || recombined.InputTokens != want.InputTokens || recombined.OutputTokens != want.OutputTokens || recombined.EstimatedMicros != want.EstimatedMicros {
+		t.Fatal(recombined)
+	}
+	other, err := s.History("foreign")
+	if err != nil || other.Usage.Totals.Receipts != 1 || other.Usage.Totals.InputTokens != 100 {
+		t.Fatal(other, err)
+	}
+	// Duplicate IDs inside one project indicate a corrupt ledger; do not report
+	// or admit work on a silently doubled or truncated ledger.
+	if err := s.write(state{Receipts: append(receipts, receipts[0])}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(s.dir).History("p"); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("duplicate receipt accepted", err)
+	}
+}
+
+func TestUsagePreservedOnUnusableReply(t *testing.T) {
+	s := New(t.TempDir())
+	var response string
+	s.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "GET" {
+			return mockResponse(`{"data":[{"id":"text"}]}`), nil
+		}
+		return mockResponse(response), nil
+	})
+	p := Provider{ID: "api", Name: "API", BaseURL: "https://example.invalid", Protocol: OpenAIChat, Enabled: true, InputMicrosPerMillion: 1000000, OutputMicrosPerMillion: 1000000, MaxOutputTokens: 100}
+	if _, err := s.Save(t.Context(), SaveRequest{p, "fixture-key"}); err != nil {
+		t.Fatal(err)
+	}
+	identity := Identity{ID: "qa", Name: "QA"}
+	for i, tc := range []struct {
+		response      string
+		input, output int64
+	}{
+		{`{"choices":[],"usage":{"prompt_tokens":25,"completion_tokens":7}}`, 25, 7},
+		{`{"choices":[{"message":{"content":"answer"}}],"usage":{"prompt_tokens":25}}`, 0, 0},
+		{`{"choices":[{"message":{"content":"answer"}}],"usage":{"prompt_tokens":-10,"completion_tokens":7}}`, 0, 0},
+	} {
+		response = tc.response
+		r, err := s.Run(t.Context(), "p", identity, Request{ID: fmt.Sprintf("r%d", i), MemberID: "qa", Text: "task", AllowMetered: true})
+		if err != nil || r.Status != "uncertain" || r.InputTokens != tc.input || r.OutputTokens != tc.output {
+			t.Fatal(r, err)
+		}
+	}
+	h, err := New(s.dir).History("p")
+	if err != nil || h.Usage.Totals.InputTokens != 25 || h.Usage.Totals.OutputTokens != 7 || h.Usage.Totals.EstimatedMicros != 32 || h.Usage.Totals.IncompleteUsageReceipts != 3 || h.Usage.Totals.UnknownEstimateReceipts != 2 {
+		t.Fatal(h.Usage, err)
 	}
 }

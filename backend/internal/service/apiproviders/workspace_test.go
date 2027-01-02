@@ -162,6 +162,14 @@ func TestMacPythonSandboxRuntimeMapping(t *testing.T) {
 	if len(mapping) != 2 || !strings.Contains(mapping[1], `(subpath "/System")`) || !strings.Contains(mapping[1], `(subpath "/opt/homebrew/Cellar")`) {
 		t.Fatal("trusted runtime mapping missing")
 	}
+	if !strings.Contains(mapping[0], `(literal "/")`) ||
+		!strings.Contains(mapping[0], `(subpath "/private/preboot/Cryptexes/OS")`) ||
+		!strings.Contains(mapping[1], `(subpath "/private/preboot/Cryptexes/OS")`) ||
+		strings.Contains(profile, `(subpath "/")`) ||
+		strings.Contains(profile, `(subpath "/private/preboot")`) ||
+		strings.Contains(mapping[1], `(literal "/")`) {
+		t.Fatal("dyld runtime rules missing or broadened")
+	}
 	if strings.Contains(mapping[1], "/private/fixture") || strings.Contains(mapping[1], "/usr/share") ||
 		!strings.Contains(profile, "(deny default)") || strings.Contains(profile, "(allow file-write") ||
 		strings.Contains(profile, "(allow network") {

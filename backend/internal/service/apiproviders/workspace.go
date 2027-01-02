@@ -435,7 +435,10 @@ func macPythonSandboxProfile(paths []string, workspace string) string {
 		profile += fmt.Sprintf(" (subpath %q)", p)
 	}
 	profile += fmt.Sprintf(" (subpath %q)", workspace)
-	profile += " (literal \"/dev/null\") (literal \"/dev/urandom\"))"
+	// dyld resolves the root directory and system cache before main. A literal
+	// root read permits directory entries only, never descendants. Apple dyld
+	// also recognizes this alternate OS Cryptex path. No general Preboot access.
+	profile += " (literal \"/\") (literal \"/dev/null\") (literal \"/dev/urandom\") (subpath \"/private/preboot/Cryptexes/OS\"))"
 	// dyld and Python extensions need executable mapping of trusted runtime libraries, not repository code.
 	profile += " (allow file-map-executable"
 	for _, p := range paths {
@@ -443,7 +446,7 @@ func macPythonSandboxProfile(paths []string, workspace string) string {
 			profile += fmt.Sprintf(" (subpath %q)", p)
 		}
 	}
-	return profile + ")"
+	return profile + " (subpath \"/private/preboot/Cryptexes/OS\"))"
 }
 
 func macPythonProbeReason(output string, timeout bool, err error) string {
@@ -465,6 +468,9 @@ func macPythonProbeReason(output string, timeout bool, err error) string {
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
+		if exit.ExitCode() == -1 && exit.ProcessState != nil {
+			return "startup terminated: " + exit.ProcessState.String()
+		}
 		return fmt.Sprintf("startup exit code %d", exit.ExitCode())
 	}
 	return "could not launch interpreter"

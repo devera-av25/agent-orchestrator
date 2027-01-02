@@ -157,10 +157,16 @@ export function ProjectTeamWorkflow({ project, sessions, initialGoal = "", inlin
 		</div>;
 	};
 	const current: Run | undefined = status.data?.state !== "idle" ? status.data : undefined;
-	const observedState = (state: string) => t(({
-  waiting:"team.workflowWaiting",dispatching:"team.workflowDispatching",dispatched:"team.workflowDispatched",
-  completed:"team.workflowDone",blocked:"team.workflowBlockedStage",unverified:"team.workflowUnverifiedStage"
- } as Record<string,string>)[state] ?? "team.workflowUnverifiedStage");
+	const observedState = (state: string): string => {
+		switch (state) {
+			case "waiting": return t("team.workflowWaiting");
+			case "dispatching": return t("team.workflowDispatching");
+			case "dispatched": return t("team.workflowDispatched");
+			case "completed": return t("team.workflowDone");
+			case "blocked": return t("team.workflowBlockedStage");
+			default: return t("team.workflowUnverifiedStage");
+		}
+	};
  const runDetails = current ? <>
 		<p className="text-muted-foreground">{current.detail}</p>
 			<p className="text-muted-foreground">{t("team.workflowTurns", { count: current.turnIds.length })}</p>

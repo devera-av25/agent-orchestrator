@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { groupRecordedUsage } from "./usage-report";
+import { directAPIUsageFixture } from "../test/direct-api-usage-fixture";
+import { groupDirectAPIUsage, groupRecordedUsage } from "./usage-report";
 import { describe, expect, it } from "vitest";
 import { niceScale, totalsOf, usageByHarness, usageByModel, usageByPeriod, usageByProject, usageSeries, type UsageReportRow, type UsageReportSession } from "./usage-report";
 
@@ -101,4 +102,17 @@ it("attributes recorded usage by stable identity, leaving unmapped conversations
 	expect(usage.events).toBe(2);
 	expect(usage.pricedEvents).toBe(1);
 	expect(usage.costNanos).toBe(500);
+});
+
+describe("direct API usage projection", () => {
+	it("groups all UTC days by exact member/account/model without mixing estimates and reservations", () => {
+		const summary = directAPIUsageFixture("qa");
+		const grouped = groupDirectAPIUsage(summary.rows);
+		expect(grouped).toHaveLength(2);
+		expect(grouped[0]).toMatchObject({ memberId: "qa", providerId: "deepseek-account", model: "deepseek-flash", totals: { receipts: 121, completedReceipts: 120, pendingReceipts: 1, inputTokens: 9000, outputTokens: 3000, estimatedMicros: 1200000, outstandingReservationMicros: 250000, incompleteUsageReceipts: 1, unknownEstimateReceipts: 1 } });
+		expect(grouped[1]).toMatchObject({ memberId: "retired-member", totals: { uncertainReceipts: 1, inputTokens: 50, outputTokens: 10, unknownReservationReceipts: 1 } });
+		expect(summary.rows[0].totals.receipts).toBe(120);
+		const independent = groupDirectAPIUsage([...summary.rows, { ...summary.rows[0], providerId: "second-account" }, { ...summary.rows[0], model: "other-model" }]);
+		expect(independent).toHaveLength(4);
+	});
 });

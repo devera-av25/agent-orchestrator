@@ -103,8 +103,8 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 	const apiMode = Boolean(workspace && group && composer.apiMode);
  const collaboration = !apiMode && auto && !composer.forwarding && collaborationRecommended(draft);
  const suggested = auto && !composer.forwarding && !collaboration ? recommendRecipient(draft,candidates,composer.lastRecipient) ?? (draft.trim() && !/@\S/.test(draft) ? recommendRecipient("Implement a feature",candidates) : undefined) : undefined;
-	const apiRegistry = useAPIProviders(Boolean(workspace && group));
- const apiHistory = useQuery({queryKey:["team-api-history",project.id],enabled:Boolean(workspace && group),retry:false,refetchInterval:5000,queryFn:async()=>{
+	const apiRegistry = useAPIProviders(Boolean(workspace && (group || panel === "usage")));
+ const apiHistory = useQuery({queryKey:["team-api-history",project.id],enabled:Boolean(workspace && (group || panel === "usage")),retry:false,refetchInterval:5000,queryFn:async()=>{
   const {data,error}=await apiClient.GET("/api/v1/projects/{id}/api-team-messages",{params:{path:{id:project.id}}});
   if(error||!data) throw new Error(t("team.apiSaveFailed")); return data;
  }});
@@ -541,7 +541,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
   {list.isLoading ? <p className="text-sm text-muted-foreground">{t("team.chatLoading")}</p> : null}
 		{!panel && recent.length === 0 && !list.isLoading ? <p className="text-sm text-muted-foreground">{t("team.noChats")}</p> : null}
 
-		{workspace && panel === "usage" ? <div className="min-h-0 flex-1 overflow-y-auto pb-3"><ProjectTeamUsage project={project} sessions={sessions} /></div> : null}
+		{workspace && panel === "usage" ? <div className="min-h-0 flex-1 overflow-y-auto pb-3"><ProjectTeamUsage project={project} sessions={sessions} apiHistory={apiHistory} providers={apiRegistry.data?.providers ?? []} /></div> : null}
 		<div hidden={panel !== null} ref={feedRef} onScroll={(event) => { const el = event.currentTarget; stickToEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} className={workspace ? "min-h-0 flex-1 space-y-4 overflow-y-auto py-4" : "max-h-96 space-y-3 overflow-y-auto rounded-md border p-3"}>
 			{[...rows.map(({ session, message }) => ({at:message.createdAt,node:<div key={session.id + ":" + message.id} className="min-w-0 space-y-1 break-words">
 				<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

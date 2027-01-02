@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { components } from "../src/api/schema";
+import { directAPIUsageFixture } from "../src/renderer/test/direct-api-usage-fixture";
 import { agentReadiness } from "../src/renderer/test/agent-readiness-fixtures";
 import { executionPolicyFixture } from "../src/renderer/test/execution-policy-fixture";
 import { installFakeAgent } from "./support/fake-bridge";
@@ -39,7 +40,7 @@ const usage: components["schemas"]["UsageReportResponse"] = {
 
 test.use({ serviceWorkers: "block" });
 
-test("@P0 project team navigation keeps group, direct messages and usage isolated without sending", async ({ page, baseURL }) => {
+test("@P0 project team navigation keeps group, direct messages and usage isolated without sending", async ({ page, baseURL }, testInfo) => {
 	const renderer = new URL(baseURL!);
 	const teamWrites: string[] = [];
 	const importedEfforts: (string|null|undefined)[] = [];
@@ -87,7 +88,7 @@ test("@P0 project team navigation keeps group, direct messages and usage isolate
 		case "/api/v1/agents/accounts": return route.fulfill({ json: { accounts: [] } });
 		case "/api/v1/agents": return route.fulfill({ json: { installed: [], authorized: [] } });
 		case "/api/v1/settings": return route.fulfill({ json: { localEnabled: true, cloudEnabled: false, defaultSessionMode: "chat", chatHarnesses: ["codex"] } });
-		case `/api/v1/projects/${projectId}/api-team-messages`: return route.fulfill({ json: { receipts: [] } });
+		case `/api/v1/projects/${projectId}/api-team-messages`: return route.fulfill({ json: { receipts: [], usage: directAPIUsageFixture(member.id) } });
 		case `/api/v1/projects/${projectId}/team-workflow`: return route.fulfill({ json: { state: "idle", turnIds: [] } });
 		default: return route.fulfill({ status: 404, json: { error: { message: "Not part of fixture" } } });
 		}
@@ -133,6 +134,15 @@ test("@P0 project team navigation keeps group, direct messages and usage isolate
 	await expect(group).toHaveAttribute("aria-pressed", "false");
 	await expect(usagePanel.getByRole("heading", { name: "Token usage" })).toBeVisible();
 	await expect(usagePanel.getByText("No recorded usage", { exact: true }).first()).toBeVisible();
+	const apiUsage = usagePanel.getByRole("region", { name: "Direct API usage" });
+	await expect(apiUsage.getByText("12,060 tokens", { exact: true })).toBeVisible();
+	await expect(apiUsage.getByText("Recorded cost estimate: $1.20", { exact: true }).first()).toBeVisible();
+	await expect(apiUsage.getByText("Outstanding reservations: $0.25", { exact: true }).first()).toBeVisible();
+	await expect(apiUsage.getByText("Receipts with incomplete token usage: 2", { exact: true })).toBeVisible();
+	await expect(apiUsage.getByText("retired-member", { exact: true })).toBeVisible();
+	await apiUsage.getByRole("heading").scrollIntoViewIfNeeded();
+	await page.screenshot({ path: testInfo.outputPath("usage-dashboard.png") });
+
 	await expect(composer).toBeHidden();
 	await expect(groupRow).toBeHidden();
 	await expect(directRow).toBeHidden();

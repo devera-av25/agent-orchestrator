@@ -185,7 +185,7 @@ with a shared daemon admission gate. Remaining lifecycle convergence and
 ordinary native session entry points are outside that boundary.
 The [6.19A usage accounting candidate](fork-usage-accounting-6.19a.md)
 records the full 6.18C offline pass and exposes complete project-scoped
-direct API receipt totals. Native usage panel integration follows in 6.19B.
+direct API receipt totals. The [6.19B team usage dashboard candidate](fork-usage-dashboard-6.19b.md) records the 6.19A acceptance and integrates the separate native and direct API reporting windows.
 
 See the [6.16 integration decision record](fork-upstream-sync-6.16.md) for the
 pinned sync, dispositions and completed acceptance checks. After verification

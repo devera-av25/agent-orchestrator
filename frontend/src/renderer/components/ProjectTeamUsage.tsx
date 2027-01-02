@@ -4,12 +4,19 @@ import type { components } from "../../api/schema";
 import { useUsageReport } from "../hooks/useUsageReport";
 import { formatUsd } from "../lib/usage-format";
 import { groupRecordedUsage, totalsOf, type UsageReportSession } from "../lib/usage-report";
+import type { UseQueryResult } from "@tanstack/react-query";
+import { ProjectAPIUsage } from "./ProjectAPIUsage";
 import { Button } from "./ui/button";
 
 type Project = components["schemas"]["Project"];
 type Session = components["schemas"]["ControllersSessionView"];
 
-export function ProjectTeamUsage({ project, sessions }: { project: Project; sessions: Session[] }) {
+export function ProjectTeamUsage({ project, sessions, apiHistory, providers }: {
+	project: Project;
+	sessions: Session[];
+	apiHistory: UseQueryResult<components["schemas"]["ApiprovidersHistory"]>;
+	providers: components["schemas"]["ApiprovidersProvider"][];
+}) {
 	const { t, i18n } = useTranslation();
 	const navigate = useNavigate();
 	const report = useUsageReport(7, 0, project.id);
@@ -22,8 +29,9 @@ export function ProjectTeamUsage({ project, sessions }: { project: Project; sess
 	return <section aria-label={t("team.usageTitle")} className="space-y-3">
 		<div className="flex flex-wrap items-center justify-between gap-2">
 			<h2 className="text-subtitle font-medium">{t("team.usageTitle")}</h2>
-			<Button variant="quiet" size="sm" disabled={report.isFetching} onClick={() => void report.refetch()}>{t("usage.refresh")}</Button>
+			<Button variant="quiet" size="sm" disabled={report.isFetching || apiHistory.isFetching} onClick={() => { void report.refetch(); void apiHistory.refetch(); }}>{t("usage.refresh")}</Button>
 		</div>
+		<h3 className="text-subtitle font-medium">{t("team.nativeUsageTitle")}</h3>
 		<p className="text-sm text-muted-foreground">{t("team.usageWindow")}</p>
 		{report.isError ? <p role="alert" className="text-sm text-destructive">{t("team.usageUnavailable")}</p> : null}
 		{!data && !report.isError ? <p className="text-sm text-muted-foreground">{t("team.chatLoading")}</p> : null}
@@ -47,6 +55,7 @@ export function ProjectTeamUsage({ project, sessions }: { project: Project; sess
 		</> : null}
 		<p className="text-xs text-muted-foreground">{t("team.usageDisclaimer")}</p>
 		<p className="text-xs text-muted-foreground">{t("team.usageOptimization")}</p>
+		<ProjectAPIUsage usage={apiHistory.data?.usage} members={project.config?.teamMembers ?? []} providers={providers} failed={apiHistory.isError} loading={apiHistory.isFetching} />
 		<div className="flex flex-wrap gap-2"><Button variant="secondary" size="sm" onClick={() => void navigate({ to: "/usage", search: { scope: "local", view: "limits" } })}>{t("team.usageLimits")}</Button><Button variant="quiet" size="sm" onClick={() => void navigate({ to: "/usage", search: { scope: "local", view: "spend" } })}>{t("team.usageDetails")}</Button></div>
 	</section>;
 }

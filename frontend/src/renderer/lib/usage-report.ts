@@ -212,3 +212,22 @@ export function groupRecordedUsage(report: Pick<UsageReport, "rows" | "sessions"
 	}
 	return { byMember, unmapped, tokens: report.rows.reduce((sum, row) => sum + rowTokens(row), 0), events: report.rows.reduce((sum, row) => sum + row.events, 0), pricedEvents: report.rows.reduce((sum, row) => sum + row.pricedEvents, 0), costNanos: report.rows.reduce((sum, row) => sum + row.costNanos, 0) };
 }
+
+type DirectAPIUsageRow = components["schemas"]["ApiprovidersUsageRow"];
+type DirectAPIUsageTotals = components["schemas"]["ApiprovidersUsageTotals"];
+
+export function groupDirectAPIUsage(rows: DirectAPIUsageRow[]): Omit<DirectAPIUsageRow, "day">[] {
+	const grouped = new Map<string, Omit<DirectAPIUsageRow, "day">>();
+	for (const { memberId, providerId, model, totals } of rows) {
+		const key = JSON.stringify([memberId, providerId, model]);
+		const existing = grouped.get(key);
+		if (!existing) {
+			grouped.set(key, { memberId, providerId, model, totals: { ...totals } });
+			continue;
+		}
+		for (const field of Object.keys(existing.totals) as (keyof DirectAPIUsageTotals)[]) {
+			existing.totals[field] += totals[field];
+		}
+	}
+	return [...grouped.values()].sort((a, b) => a.memberId.localeCompare(b.memberId) || a.providerId.localeCompare(b.providerId) || a.model.localeCompare(b.model));
+}

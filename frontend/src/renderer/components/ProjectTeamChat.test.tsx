@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { directAPIUsageFixture } from "../test/direct-api-usage-fixture";
 import { executionPolicyFixture } from "../test/execution-policy-fixture";
 import { executionRouteFixture } from "../test/execution-route-fixture";
 import { TeamExecutionPolicy } from "./TeamExecutionPolicy";
@@ -664,4 +665,53 @@ it("refuses API to native continuity while the same member has a live API receip
  expect(mocks.post).not.toHaveBeenCalled();
  expect(screen.getByLabelText("Message")).toHaveValue("Recall the value. Do not modify files.");
  view.unmount();client.clear();
+});
+
+describe("team usage dashboard", () => {
+	it("shows the authoritative direct ledger separately from native usage, including unknown and held amounts", async () => {
+		const summary = directAPIUsageFixture("q");
+		mocks.get.mockImplementation(async (route, options) => {
+			if (route === "/api/v1/usage/report") return { data: { days: 7, periods: ["2027-01-02"], rows: [{
+				period: "2027-01-02", harness: "codex", model: "native-model", speed: "standard", events: 1, pricedEvents: 1,
+				inputTokens: 200, cacheReadTokens: 100, cacheWriteTokens: 0, outputTokens: 100,
+				inputCostNanos: 200000000, cacheReadCostNanos: 100000000, cacheWriteCostNanos: 0, outputCostNanos: 200000000,
+				costNanos: 500000000, premiumNanos: 0, cacheSavingsNanos: 0,
+			}], sessions: [{ sessionId: "q", projectId: "p", harness: "codex", title: "QA native", events: 1, pricedEvents: 1, tokens: 400, costNanos: 500000000, lastUsedAt: "2027-01-02T00:00:00Z" }], since: "2026-12-27T00:00:00Z", until: "2027-01-03T00:00:00Z", resolution: "day", timeZone: "UTC" } };
+			if (route.includes("/api-team-messages")) return { data: { receipts: [], usage: summary } };
+			if (route === "/api/v1/settings/api-providers") return { data: { providers: [] } };
+			return reply(route, options);
+		});
+		setup(true);
+		await screen.findByText("Architect recommendation");
+		fireEvent.click(screen.getByRole("button", { name: "Direct messages", exact: true }));
+		fireEvent.click(screen.getByRole("button", { name: "Token usage", exact: true }));
+		const region = within(await screen.findByRole("region", { name: "Direct API usage" }));
+		expect(await region.findByText("12,060 tokens")).toBeVisible();
+		expect(region.getAllByText("Recorded cost estimate: $1.20", { exact: true })[0]).toBeVisible();
+		expect(region.getAllByText("Outstanding reservations: $0.25", { exact: true })[0]).toBeVisible();
+		expect(region.getByText("Receipts with incomplete token usage: 2")).toBeVisible();
+		expect(region.getAllByText("Receipts with unknown reservation: 1")[0]).toBeVisible();
+		expect(region.getByText("12,000 tokens")).toBeVisible();
+		expect(region.getByText("retired-member")).toBeVisible();
+		expect(region.queryByText("$1.45")).toBeNull();
+		expect(screen.getByRole("heading", { name: "Native usage" })).toBeVisible();
+		expect(await screen.findByText("Estimated API-equivalent cost: $0.50")).toBeVisible();
+		expect(screen.queryByText("12,460 tokens")).toBeNull();
+		expect(region.queryByText("400 tokens")).toBeNull();
+		expect(mocks.get).toHaveBeenCalledWith("/api/v1/projects/{id}/api-team-messages", { params: { path: { id: "p" } } });
+		expect(mocks.post).not.toHaveBeenCalled();
+	});
+	it("does not display zero usage for a daemon without the accounting contract", async () => {
+		mocks.get.mockImplementation(async (route, options) => {
+			if (route === "/api/v1/usage/report") return { data: { days: 7, periods: [], rows: [], sessions: [] } };
+			if (route.includes("/api-team-messages")) return { data: { receipts: [] } };
+			if (route === "/api/v1/settings/api-providers") return { data: { providers: [] } };
+			return reply(route, options);
+		});
+		setup(true);
+		fireEvent.click(screen.getByRole("button", { name: "Token usage", exact: true }));
+		const region = within(await screen.findByRole("region", { name: "Direct API usage" }));
+		expect(await region.findByText("Direct API usage unavailable. Refresh to retry.")).toBeVisible();
+		expect(region.queryByText("No recorded usage")).toBeNull();
+	});
 });

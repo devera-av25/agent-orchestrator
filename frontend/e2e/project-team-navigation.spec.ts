@@ -110,11 +110,16 @@ test("@P0 project team navigation keeps group, direct messages and usage isolate
 	await expect(groupRow).toBeVisible();
 	await expect(directRow).toHaveCount(0);
 
-	await direct.click();
+	await composer.fill("Unsaved group task");
+ await page.screenshot({ path: testInfo.outputPath("group-composer.png") });
+ await direct.click();
+ await expect(composer).toHaveValue("");
 	await expect(direct).toHaveAttribute("aria-pressed", "true");
 	await expect(group).toHaveAttribute("aria-pressed", "false");
 	await page.getByRole("combobox", { name: "Recipient conversation", exact: true }).selectOption(sessionId);
 	await expect(directRow).toBeVisible();
+ await composer.fill("Unsaved private task");
+ await page.screenshot({ path: testInfo.outputPath("direct-composer.png") });
 	const advanced = page.getByRole("button", { name: "Advanced", exact: true });
 	await advanced.click();
 	await expect(advanced).toHaveAttribute("aria-expanded", "true");
@@ -155,6 +160,8 @@ test("@P0 project team navigation keeps group, direct messages and usage isolate
 	await expect(composer).toBeVisible();
 	await expect(groupRow).toBeVisible();
 	await expect(directRow).toHaveCount(0);
-	await expect(composer).toHaveValue("");
-	expect(teamWrites, "navigation must not mutate a team or launch a model turn").toEqual([]);
+	await expect(composer).toHaveValue("Unsaved group task");
+ await direct.click();
+ await expect(composer).toHaveValue("Unsaved private task");
+ expect(teamWrites, "navigation must not mutate a team or launch a model turn").toEqual([]);
 });

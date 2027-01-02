@@ -119,7 +119,7 @@ describe("team chat recipient and delivery", () => {
 		});
 		const { view, client } = setup();
 		await screen.findByText("Architect recommendation");
-		fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Test direct message" } });
+		fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Group draft" } });
 		fireEvent.change(screen.getByLabelText("Mention agent"), { target: { value: "d" } });
 		await waitFor(()=>expect(screen.getByRole("button", { name: "Queue message to AI Developer" })).toBeEnabled());
 		fireEvent.change(screen.getByLabelText("Mention agent"), { target: { value: "q" } });
@@ -127,6 +127,8 @@ describe("team chat recipient and delivery", () => {
 		expect(screen.getByRole("button", { name: "Send group message to AI QA Engineer" })).toBeDisabled();
 		expect(mocks.post).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole("button", { name: "Direct messages" }));
+  expect(screen.getByLabelText("Message")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Test direct message" } });
 		fireEvent.change(screen.getByLabelText("Recipient conversation"), { target: { value: "a" } });
 		await screen.findByText("Private reply");
 		expect(screen.queryByText("Architect recommendation")).toBeNull();
@@ -139,6 +141,9 @@ describe("team chat recipient and delivery", () => {
 			body: { text: "Test direct message", clientMessageId: expect.stringMatching(/^ao-team-dm-/) },
 		});
 		await waitFor(() => expect(screen.getByLabelText("Message")).toHaveValue(""));
+  fireEvent.click(screen.getByRole("button", { name: "Group chat" }));
+  expect(screen.getByLabelText("Message")).toHaveValue("Group draft");
+  expect(screen.getByLabelText("Mention agent")).toHaveValue("q");
 		view.unmount(); client.clear();
 	});
 
@@ -152,7 +157,13 @@ describe("team chat recipient and delivery", () => {
 		await waitFor(() => expect(send).toBeEnabled());
 		fireEvent.click(send);
 		await screen.findByText(/Controller changed before send/);
-		await waitFor(() => expect(send).toBeEnabled());
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(screen.getByRole("button",{name:"Direct messages"}));
+  expect(screen.getByLabelText("Message")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Private draft"}});
+  fireEvent.click(screen.getByRole("button",{name:"Group chat"}));
+  expect(screen.getByLabelText("Message")).toHaveValue("Retry this once");
+  expect(screen.getByLabelText("Mention agent")).toHaveValue("a");
 		fireEvent.click(send);
 		await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(2));
 		expect(mocks.post.mock.calls[0]).toEqual(mocks.post.mock.calls[1]);
@@ -731,4 +742,29 @@ it("shows only daemon-authorized repository diff and review status", async () =>
  expect([...view.container.querySelectorAll("[data-tool-diff-row]")].map(row=>row.textContent?.trim())).toEqual(["-old","+new"]);
  expect(screen.getByText(/Forged response/)).toBeVisible();
  view.unmount();client.clear();
+});
+
+
+it("keeps channel-specific drafts and recipients through usage and remount", async () => {
+ const {view,client,mount}=setup(true);
+ await screen.findByText("Architect recommendation");
+ expect(screen.getByText("Native subscription route")).toBeVisible();
+ fireEvent.change(screen.getByLabelText("Mention agent"),{target:{value:"a"}});
+ fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Group task"}});
+ fireEvent.click(screen.getByRole("button",{name:"Direct messages"}));
+ expect(screen.getByLabelText("Message")).toHaveValue("");
+ expect(screen.getByLabelText("Recipient conversation")).toHaveValue("");
+ fireEvent.change(screen.getByLabelText("Recipient conversation"),{target:{value:"d"}});
+ fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Private task"}});
+ fireEvent.click(screen.getByRole("button",{name:"Token usage"}));
+ view.unmount();
+ const reopened=mount();
+ fireEvent.click(await screen.findByRole("button",{name:"Group chat"}));
+ expect(screen.getByLabelText("Message")).toHaveValue("Group task");
+ expect(screen.getByLabelText("Mention agent")).toHaveValue("a");
+ fireEvent.click(screen.getByRole("button",{name:"Direct messages"}));
+ expect(screen.getByLabelText("Message")).toHaveValue("Private task");
+ expect(screen.getByLabelText("Recipient conversation")).toHaveValue("d");
+ expect(mocks.post).not.toHaveBeenCalled();
+ reopened.unmount();client.clear();
 });

@@ -481,7 +481,7 @@ describe("live execution policy catalog", () => {
 		await waitFor(()=>expect(screen.getByLabelText("Apply to")).toBeEnabled());
 		fireEvent.change(screen.getByLabelText("Apply to"), { target: { value: "message" } });
 		await screen.findByRole("option", { name: "Locked · Live only" });
-		const effort = screen.getByRole("combobox", { name: "Reasoning effort", exact: true });
+		const effort = screen.getByRole("combobox", { name: /^Reasoning effort$/ });
 		expect(effort).toHaveAttribute("aria-label", "Reasoning effort");
 		expect(screen.queryByRole("option", { name: "Locked · Static only" })).toBeNull();
 		fireEvent.change(screen.getByLabelText("Model", { exact: true }), { target: { value: "live-only" } });

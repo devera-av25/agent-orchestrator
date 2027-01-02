@@ -170,11 +170,14 @@ The roadmap below supersedes new parallel engines or duplicate tooling.
 ## Recommended next implementation
 
 The [6.17 provider policy validation candidate](fork-provider-policy-6.17.md)
-implements the first daemon-owned policy boundary; the full 6.17 exit gate
-remains open pending local validation and remaining consolidation. See the
+implements the first daemon-owned policy boundary. The isolated 6.17C
+commit has now passed the full local offline validation gate. See the
 [6.17B credential candidate](fork-provider-credentials-6.17b.md) and
 [6.17C capability-aware routing candidate](fork-provider-routing-6.17c.md)
 for the successive compatibility boundaries and automated gates.
+The [6.18A receipt lifecycle candidate](fork-receipt-lifecycle-6.18a.md)
+records 6.17 local acceptance and the next lifecycle gate; full
+server-authoritative cross-transport continuity is still subsequent work.
 
 See the [6.16 integration decision record](fork-upstream-sync-6.16.md) for the
 pinned sync, dispositions and completed acceptance checks. After verification

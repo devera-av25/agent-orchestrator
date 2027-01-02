@@ -8,7 +8,10 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type transportFunc func(*http.Request) (*http.Response, error)
@@ -397,5 +400,159 @@ func TestUnifiedMeteredRoutesDoNotCrossAccountOrBillingBoundary(t *testing.T) {
 	history, err := s.History("project")
 	if err != nil || len(history.Receipts) != 1 {
 		t.Fatal("rejected routes must not reserve a paid request", err)
+	}
+}
+
+func TestDirectLifecycleSerializesProjectMemberAndReplaysReceipt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	s := New(t.TempDir())
+	started, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	var calls atomic.Int32
+	s.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "GET" {
+			return mockResponse(`{"data":[{"id":"text"}]}`), nil
+		}
+		calls.Add(1)
+		var payload struct {
+			Messages []chatMessage `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			return nil, err
+		}
+		if payload.Messages[len(payload.Messages)-1].Content == "hold" {
+			close(started)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
+		return finalReply(), nil
+	})
+	p := Provider{ID: "custom", Name: "API", BaseURL: "https://example.invalid/v1", Protocol: OpenAIChat, Enabled: true, InputMicrosPerMillion: 1000000, OutputMicrosPerMillion: 1000000, MaxOutputTokens: 100}
+	if _, err := s.Save(ctx, SaveRequest{p, "fixture-token"}); err != nil {
+		t.Fatal(err)
+	}
+	identity := Identity{ID: "qa", Name: "QA"}
+	req := Request{ID: "one", MemberID: identity.ID, Text: "hold", AllowMetered: true}
+	type result struct {
+		receipt Receipt
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		r, e := s.Run(ctx, "project", identity, req)
+		done <- result{r, e}
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("fixture never dispatched")
+	}
+	// Controllers construct a fresh store for each request, so the same
+	// profile's active lease must be visible across store instances.
+	other := New(s.dir)
+	other.client.Transport = s.client.Transport
+	history, err := other.History("project")
+	if err != nil || len(history.Receipts) != 1 || history.Receipts[0].Status != "pending" || history.Receipts[0].ReservedMicros <= 0 {
+		t.Fatal("live reservation missing", history, err)
+	}
+	if r, err := other.Run(ctx, "project", identity, req); err != nil || r != history.Receipts[0] || calls.Load() != 1 {
+		t.Fatal("in-flight retry must recover the same receipt", r, err, calls.Load())
+	}
+	conflict := req
+	conflict.Text = "different"
+	if _, err := other.Run(ctx, "project", identity, conflict); !errors.Is(err, ErrConflict) {
+		t.Fatal("changed replay must fail", err)
+	}
+	next := req
+	next.ID, next.Text = "two", "next"
+	if _, err := other.Run(ctx, "project", identity, next); !errors.Is(err, ErrBusy) || calls.Load() != 1 {
+		t.Fatal("same identity must not dispatch concurrently", err, calls.Load())
+	}
+	if h, err := other.History("project"); err != nil || len(h.Receipts) != 1 {
+		t.Fatal("busy refusal created a receipt", h, err)
+	}
+	// The same global identity in another project and an independent
+	// identity in this project must remain eligible for parallel work.
+	if r, err := other.Run(ctx, "another", identity, next); err != nil || r.Status != "completed" {
+		t.Fatal("independent project blocked", r, err)
+	}
+	dev := Identity{ID: "dev", Name: "Developer"}
+	independent := next
+	independent.ID, independent.MemberID = "three", dev.ID
+	if r, err := other.Run(ctx, "project", dev, independent); err != nil || r.Status != "completed" {
+		t.Fatal("independent member blocked", r, err)
+	}
+	unblock()
+	select {
+	case r := <-done:
+		if r.err != nil || r.receipt.Status != "completed" {
+			t.Fatal(r)
+		}
+	case <-ctx.Done():
+		t.Fatal("fixture did not finish")
+	}
+	if r, err := other.Run(ctx, "project", identity, req); err != nil || r.Status != "completed" || calls.Load() != 3 {
+		t.Fatal("completed replay must not dispatch", r, err, calls.Load())
+	}
+	if r, err := other.Run(ctx, "project", identity, next); err != nil || r.Status != "completed" || calls.Load() != 4 {
+		t.Fatal("member remained busy after completion", r, err, calls.Load())
+	}
+}
+
+func TestDirectLifecycleOrphanedReservationIsUncertainWithoutRetry(t *testing.T) {
+	ctx := t.Context()
+	s := New(t.TempDir())
+	calls := 0
+	s.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "GET" {
+			return mockResponse(`{"data":[{"id":"text"}]}`), nil
+		}
+		calls++
+		return finalReply(), nil
+	})
+	p := Provider{ID: "custom", Name: "API", BaseURL: "https://example.invalid/v1", Protocol: OpenAIChat, Enabled: true, InputMicrosPerMillion: 1000000, OutputMicrosPerMillion: 1000000, DailyBudgetMicros: 1000, MaxOutputTokens: 100}
+	if _, err := s.Save(ctx, SaveRequest{p, "fixture-token"}); err != nil {
+		t.Fatal(err)
+	}
+	// Persist what a daemon leaves if stopped after reserving immediately
+	// before dispatch but before it can record a terminal result.
+	st, err := s.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservation := Receipt{ID: "interrupted", ProjectID: "project", MemberID: "qa", ProviderID: p.ID, Model: "text", Text: "task", Status: "pending", CreatedAt: s.now().UTC().Format(time.RFC3339Nano), ReservedMicros: 1000}
+	st.Receipts = append(st.Receipts, reservation)
+	if err := s.write(st); err != nil {
+		t.Fatal(err)
+	}
+	reopened := New(s.dir)
+	reopened.client.Transport = s.client.Transport
+	h, err := reopened.History("project")
+	if err != nil || len(h.Receipts) != 1 || h.Receipts[0].Status != "uncertain" || h.Receipts[0].ReservedMicros != reservation.ReservedMicros {
+		t.Fatal("orphaned reservation was not projected safely", h, err)
+	}
+	identity := Identity{ID: "qa", Name: "QA"}
+	req := Request{ID: reservation.ID, MemberID: identity.ID, Text: reservation.Text, AllowMetered: true}
+	if r, err := reopened.Run(ctx, "project", identity, req); err != nil || r != h.Receipts[0] || calls != 0 {
+		t.Fatal("restart retried or lost the reservation", r, err, calls)
+	}
+	if h, err := reopened.History("other"); err != nil || len(h.Receipts) != 0 {
+		t.Fatal("cross-project receipt exposure", h, err)
+	}
+	req.ID = "new-request"
+	if _, err := reopened.Run(ctx, "project", identity, req); !errors.Is(err, ErrBudget) || calls != 0 {
+		t.Fatal("orphaned reservation no longer enforced", err, calls)
+	}
+	// The durable reservation stays unchanged; pending/uncertain is a
+	// derived view of ownership and not a second receipt or migration.
+	raw, err := reopened.read()
+	if err != nil || len(raw.Receipts) != 1 || raw.Receipts[0] != reservation {
+		t.Fatal("durable receipt changed during recovery", err)
 	}
 }

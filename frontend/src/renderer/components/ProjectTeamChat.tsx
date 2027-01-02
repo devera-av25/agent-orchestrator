@@ -291,6 +291,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
    if(!retry && (!repoOptions.mode||repoOptions.mode==="chat") && handoffRequested(text)){
     const scoped=recent.filter(s=>localTeamSession(s,project.id,apiMember));
     const refreshed=new Map(await Promise.all(scoped.map(async s=>[s.id,await historyQuery(s.id).queryFn()] as const)));
+    if(scoped.some(s=>{const h=refreshed.get(s.id);return !h||!idleForHandoff(h,s.id);})) throw new Error(t("team.apiHandoffBusy"));
     const source=latestContinuitySource(scoped,refreshed,project.id,apiMember,true);
     const history=await apiHistory.refetch();
     if(history.isError||!history.data) throw new Error(t("team.chatLoadFailed"));
@@ -302,6 +303,10 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
    update({apiReceipt:{id,signature,wireText}});
    const {data,error}=await apiClient.POST("/api/v1/projects/{id}/api-team-messages",{params:{path:{id:project.id}},body:{id,memberId:apiMember,providerId:composer.apiProvider??"",model:composer.apiModel??"",effort:composer.apiEffort??"",text:wireText,allowMetered:true}});
    if(error||!data) throw new Error(apiErrorMessage(error,t("team.apiSendFailed")));
+   if(data.status==="pending") {
+    update({notice:t("team.apiPending")});
+    return;
+   }
    update({draft:"",apiReceipt:undefined,repo:undefined,notice:data.status==="completed"?"":t("team.apiUncertain"),forwarding:false});
   }catch(error){update({notice:apiErrorMessage(error,t("team.apiSendFailed"))});}
   finally{update({pending:false});void apiHistory.refetch();}
@@ -445,6 +450,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
                 if(member && (apiProviders.length>0 || apiRows.length>0)) {
                     const history=await apiHistory.refetch();
                     if(history.isError||!history.data) throw new Error(t("team.chatLoadFailed"));
+                    if(history.data.receipts.some(r=>r.memberId===member&&r.status==="pending")) throw new Error(t("team.apiHandoffBusy"));
                     const previous=latestAPIContinuity(history.data.receipts,member);
                     if(previous) {
                         const native=await loadContinuitySource(member);
@@ -553,7 +559,7 @@ export function ProjectTeamChat({ project, workspace = false }: { project: Proje
 			</div>})), ...apiRows.map(r=>{const result=splitRepositoryResponse(r.response??"");return {at:r.createdAt,node:<div key={"api:"+r.id} className="space-y-2 break-words text-sm">
     <p className="text-xs text-muted-foreground">{t("team.you")} → @{r.memberName} · {new Date(r.createdAt).toLocaleString()}</p><p className="whitespace-pre-wrap">{r.text.startsWith("/repo ")?r.text.slice(r.text.indexOf("\n")+1):originalTeamText(r.text)}</p>{r.text!==originalTeamText(r.text)?<span className="text-xs text-muted-foreground">{t("team.handoffContext")}</span>:null}
     <p className="text-xs text-muted-foreground">{r.memberName} · {r.providerName} · {r.model} {r.effort} · API · {r.inputTokens+r.outputTokens} {t("team.apiTokens")} · {(r.status==="completed"?r.estimatedMicros:r.reservedMicros)>0 ? "$"+((r.status==="completed"?r.estimatedMicros:r.reservedMicros)/1000000).toFixed(6)+" "+t("team.apiEstimate") : t("team.apiUnknownCost")}</p>
-    <p className="whitespace-pre-wrap">{r.status==="completed"?result.text:t("team.apiUncertain")}</p>
+    <p className="whitespace-pre-wrap">{r.status==="completed"?result.text:t(r.status==="pending"?"team.apiPending":"team.apiUncertain")}</p>
     {result.audit?<details className="text-xs text-muted-foreground"><summary>{repoLabel("team.apiRepoAudit")} {result.gate??""}</summary><p className="break-all">{r.id}</p><pre className="whitespace-pre-wrap break-all">{result.audit}</pre></details>:null}
    </div>}})].sort((a,b)=>a.at.localeCompare(b.at)).map(entry=>entry.node)}
    {rows.length === 0 && apiRows.length === 0 && workspace ? <p className="text-sm text-muted-foreground">{t("team.chatNoMessages")}</p> : null}

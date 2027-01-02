@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/apiproviders"
 )
 
 func TestAPIProviderRegistryLocalEmpty(t *testing.T) {
@@ -71,5 +72,13 @@ func TestAPIProviderRegistryMigrationRequiresLocalCaller(t *testing.T) {
 	data, err = os.ReadFile(registry)
 	if err != nil || strings.Contains(string(data), key) || strings.Contains(string(data), `"apiKey"`) {
 		t.Fatal("migrated registry still contains the credential")
+	}
+}
+
+func TestAPIProviderBusyError(t *testing.T) {
+	rec := httptest.NewRecorder()
+	apiProviderError(rec, httptest.NewRequest(http.MethodPost, "/projects/p/api-team-messages", nil), apiproviders.ErrBusy)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "API_PROVIDER_BUSY") || !strings.Contains(rec.Body.String(), apiproviders.ErrBusy.Error()) {
+		t.Fatal(rec.Code, rec.Body.String())
 	}
 }

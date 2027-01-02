@@ -41,6 +41,8 @@ func apiProviderError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code = http.StatusBadRequest, "API_PROVIDER_INVALID"
 	case errors.Is(err, apiproviders.ErrBudget):
 		status, code = http.StatusTooManyRequests, "API_PROVIDER_BUDGET"
+	case errors.Is(err, apiproviders.ErrBusy):
+		status, code = http.StatusConflict, "API_PROVIDER_BUSY"
 	case errors.Is(err, apiproviders.ErrConflict):
 		status, code = http.StatusConflict, "API_PROVIDER_CONFLICT"
 	case errors.Is(err, apiproviders.ErrProvider):
@@ -56,6 +58,9 @@ func apiProviderError(w http.ResponseWriter, r *http.Request, err error) {
 		message = apiproviders.ErrConflict.Error()
 	case http.StatusBadGateway:
 		message = apiproviders.ErrProvider.Error()
+	}
+	if errors.Is(err, apiproviders.ErrBusy) {
+		message = apiproviders.ErrBusy.Error()
 	}
 	if errors.Is(err, apiproviders.ErrOutputLimit) {
 		message = apiproviders.ErrOutputLimit.Error()

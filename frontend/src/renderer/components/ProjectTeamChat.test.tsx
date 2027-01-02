@@ -579,3 +579,88 @@ it("attaches newer same-member API context to a native read-only group send, not
  expect(wire).toContain('"sourceReceipt":"api1"');
  view.unmount();client.clear();
 });
+
+it("keeps a pending API delivery's exact request until the same receipt settles", async()=>{
+ const provider={id:"deepseek",name:"DeepSeek",enabled:true,models:[{id:"deepseek-flash",efforts:["none"]}]};
+ let receipts:unknown[]=[];
+ mocks.get.mockImplementation(async(route,options)=>{
+  if(route==="/api/v1/settings/api-providers")return {data:{providers:[provider]}};
+  if(route.includes("/api-team-messages"))return {data:{receipts}};
+  if(route==="/api/v1/settings/workforce")return {data:{revision:"v",members:[]}};
+  return reply(route,options);
+ });
+ let polls=0;
+ mocks.post.mockImplementation(async(_route,options)=>{
+  const pending=++polls===1;
+  const receipt={...options.body,projectId:"p",createdAt:"2026-12-31T00:00:00Z",memberName:"AI QA Engineer",providerName:"DeepSeek",model:"deepseek-flash",status:pending?"pending":"completed",response:pending?"":"Recovered answer",inputTokens:pending?0:10,outputTokens:pending?0:5,estimatedMicros:0,reservedMicros:20};
+  receipts=[receipt];return {data:receipt};
+ });
+ const {client,view}=setup(true);
+ await screen.findByText("Architect recommendation");
+ fireEvent.click(await screen.findByRole("button",{name:"Metered API"}));
+ fireEvent.change(screen.getByLabelText("Mention agent"),{target:{value:"q"}});
+ fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Review the plan"}});
+ const send=()=>screen.getByRole("button",{name:"Send via metered API"});
+ fireEvent.click(send());
+ await waitFor(()=>expect(screen.getAllByText("Request in progress. Retry unchanged to check the same receipt.").length).toBeGreaterThan(0));
+ expect(screen.getByLabelText("Message")).toHaveValue("Review the plan");
+ expect(mocks.post).toHaveBeenCalledTimes(1);
+ const body=mocks.post.mock.calls[0][1].body;
+ await waitFor(()=>expect(send()).toBeEnabled());
+ fireEvent.click(send());
+ await screen.findByText("Recovered answer");
+ expect(mocks.post).toHaveBeenCalledTimes(2);
+ expect(mocks.post.mock.calls[1][1].body).toEqual(body);
+ await waitFor(()=>expect(screen.getByLabelText("Message")).toHaveValue(""));
+ view.unmount();client.clear();
+});
+
+it("refuses native to API continuity while a source conversation is busy",async()=>{
+ const provider={id:"deepseek",name:"DeepSeek",enabled:true,models:[{id:"deepseek-flash",efforts:["none"]}]};
+ mocks.get.mockImplementation(async(route,options)=>{
+  if(route==="/api/v1/settings/api-providers")return {data:{providers:[provider]}};
+  if(route.includes("/api-team-messages"))return {data:{receipts:[]}};
+  if(route==="/api/v1/settings/workforce")return {data:{revision:"v",members:[]}};
+  if(route==="/api/v1/sessions")return {data:{sessions:sessions.map(s=>({...s,projectId:"p"}))}};
+  if(options.params?.path?.sessionId==="a")return {data:snapshot("a",{controller:"busy",turns:[{id:"inflight",state:"running"}] as Snapshot["turns"]})};
+  return reply(route,options);
+ });
+ const {client,view}=setup(true);
+ await screen.findByText("Architect recommendation");
+ fireEvent.click(await screen.findByRole("button",{name:"Metered API"}));
+ fireEvent.change(screen.getByLabelText("Mention agent"),{target:{value:"a"}});
+ fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Recall the recommendation. Do not modify files."}});
+ fireEvent.click(screen.getByRole("button",{name:"Send via metered API"}));
+ await screen.findByText("Wait for the current agent request to finish before switching providers.");
+ expect(mocks.post).not.toHaveBeenCalled();
+ expect(screen.getByLabelText("Message")).toHaveValue("Recall the recommendation. Do not modify files.");
+ view.unmount();client.clear();
+});
+
+it("refuses API to native continuity while the same member has a live API receipt",async()=>{
+ let settings={approvalMode:"accept-edits" as const, model:"native",reasoningEffort:"low"};
+ const account={authenticationState:"authenticated" as const,authMode:"chatgpt",planLabel:"team"};
+ const provider={id:"deepseek",name:"DeepSeek",enabled:true,models:[{id:"deepseek-flash",efforts:["none"]}]};
+ const receipt={id:"api1",projectId:"scope",memberId:"q",providerId:"deepseek",providerName:"DeepSeek",memberName:"AI QA Engineer",model:"deepseek-flash",effort:"none",status:"pending",text:"API request",response:"",createdAt:"2026-12-31T00:00:00Z",inputTokens:0,outputTokens:0,estimatedMicros:0,reservedMicros:20};
+ mocks.get.mockImplementation(async(route,options)=>{
+  if(route==="/api/v1/settings/api-providers")return {data:{providers:[provider]}};
+  if(route.includes("/api-team-messages"))return {data:{receipts:[receipt]}};
+  if(route==="/api/v1/settings/workforce")return {data:{revision:"v",members:[]}};
+  if(route==="/api/v1/sessions")return {data:{sessions:sessions.map(s=>({...s,projectId:"p"}))}};
+  if(route.endsWith("/conversation/models"))return {data:{selected:settings,models:[{id:"native",efforts:["low","high"]}]}};
+  if(options.params?.path?.sessionId==="q")return {data:snapshot("q",{settings,account})};
+  return reply(route,options);
+ });
+ mocks.patch.mockImplementation(async(_route,options)=>{settings={...settings,reasoningEffort:options.body.reasoningEffort};return {data:settings};});
+ const {client,view}=setup(true);
+ await screen.findByText("API request");
+ fireEvent.change(screen.getByLabelText("Mention agent"),{target:{value:"q"}});
+ fireEvent.change(screen.getByLabelText("Message"),{target:{value:"Recall the value. Do not modify files."}});
+ const send=screen.getByRole("button",{name:"Send group message to AI QA Engineer"});
+ await waitFor(()=>expect(send).toBeEnabled());
+ fireEvent.click(send);
+ await screen.findByText("Wait for the current agent request to finish before switching providers.");
+ expect(mocks.post).not.toHaveBeenCalled();
+ expect(screen.getByLabelText("Message")).toHaveValue("Recall the value. Do not modify files.");
+ view.unmount();client.clear();
+});

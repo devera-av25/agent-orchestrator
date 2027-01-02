@@ -28,11 +28,13 @@ const (
 
 var (
 	mu               sync.Mutex
+	activeTurns      = make(map[turnScope]string)
 	idPattern        = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 	ErrInvalid       = errors.New("invalid API provider configuration or request")
 	ErrBudget        = errors.New("API provider local budget or request limit reached")
 	ErrUnavailable   = errors.New("API provider unavailable or no advertised model satisfies the request")
 	ErrConflict      = errors.New("request identifier already used for a different request")
+	ErrBusy          = errors.New("this team member has an API request in progress; wait for its receipt before sending another")
 	ErrProvider      = errors.New("provider request failed; no automatic retry")
 	ErrOutputLimit   = errors.New("provider requires max_tokens but did not advertise a model output limit; rediscover or set an optional override")
 	ErrBudgetUnknown = errors.New("cannot enforce the optional daily budget without known token rates, a request output bound and accounted usage; review spending settings")
@@ -111,6 +113,12 @@ type state struct {
 	Providers []storedProvider `json:"providers"`
 	Receipts  []Receipt        `json:"receipts"`
 }
+type turnScope struct {
+	registry string
+	project  string
+	member   string
+}
+
 type Store struct {
 	dir    string
 	client *http.Client
@@ -127,6 +135,18 @@ func public(st state) Registry {
 	}
 	return out
 }
+func (s *Store) turnScope(project, member string) turnScope {
+	return turnScope{s.path(), project, member}
+}
+
+// Call under mu. A reservation survives restart, but delivery no longer has a live owner.
+func (s *Store) receiptView(r Receipt) Receipt {
+	if r.Status == "pending" && (r.ID == "" || activeTurns[s.turnScope(r.ProjectID, r.MemberID)] != r.ID) {
+		r.Status = "uncertain"
+	}
+	return r
+}
+
 func (s *Store) List() (Registry, error) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -140,7 +160,7 @@ func (s *Store) History(project string) (History, error) {
 	out := History{Receipts: []Receipt{}}
 	for _, r := range st.Receipts {
 		if r.ProjectID == project {
-			out.Receipts = append(out.Receipts, r)
+			out.Receipts = append(out.Receipts, s.receiptView(r))
 		}
 	}
 	if len(out.Receipts) > 100 {
@@ -484,14 +504,20 @@ func (s *Store) RunWithRepository(ctx context.Context, project string, identity 
 		mu.Unlock()
 		return Receipt{}, err
 	}
+	scope := s.turnScope(project, identity.ID)
 	for _, r := range st.Receipts {
 		if r.ProjectID == project && r.ID == req.ID {
+			view := s.receiptView(r)
 			mu.Unlock()
 			if r.MemberID != req.MemberID || r.Text != req.Text || r.RequestedProvider != req.ProviderID || r.RequestedModel != req.Model || r.RequestedEffort != req.Effort {
 				return Receipt{}, ErrConflict
 			}
-			return r, nil
+			return view, nil
 		}
+	}
+	if activeTurns[scope] != "" {
+		mu.Unlock()
+		return Receipt{}, ErrBusy
 	}
 	grant, grantErr := parseRepoGrant(req.Text)
 	if grantErr != nil {
@@ -646,7 +672,13 @@ func (s *Store) RunWithRepository(ctx context.Context, project string, identity 
 		mu.Unlock()
 		return Receipt{}, err
 	}
+	activeTurns[scope] = r.ID
 	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		delete(activeTurns, scope)
+		mu.Unlock()
+	}()
 	var answer string
 	var in, out int64
 	var callErr error

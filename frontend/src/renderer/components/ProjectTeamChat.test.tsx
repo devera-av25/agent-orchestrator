@@ -683,8 +683,8 @@ describe("team usage dashboard", () => {
 		});
 		setup(true);
 		await screen.findByText("Architect recommendation");
-		fireEvent.click(screen.getByRole("button", { name: "Direct messages", exact: true }));
-		fireEvent.click(screen.getByRole("button", { name: "Token usage", exact: true }));
+		fireEvent.click(screen.getByRole("button", { name: /^Direct messages$/ }));
+		fireEvent.click(screen.getByRole("button", { name: /^Token usage$/ }));
 		const region = within(await screen.findByRole("region", { name: "Direct API usage" }));
 		expect(await region.findByText("12,060 tokens")).toBeVisible();
 		expect(region.getAllByText("Recorded cost estimate: $1.20", { exact: true })[0]).toBeVisible();
@@ -709,7 +709,7 @@ describe("team usage dashboard", () => {
 			return reply(route, options);
 		});
 		setup(true);
-		fireEvent.click(screen.getByRole("button", { name: "Token usage", exact: true }));
+		fireEvent.click(screen.getByRole("button", { name: /^Token usage$/ }));
 		const region = within(await screen.findByRole("region", { name: "Direct API usage" }));
 		expect(await region.findByText("Direct API usage unavailable. Refresh to retry.")).toBeVisible();
 		expect(region.queryByText("No recorded usage")).toBeNull();

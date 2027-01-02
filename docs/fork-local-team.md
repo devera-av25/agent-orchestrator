@@ -843,10 +843,13 @@ for the same project ID/root and specialist. Arbitrary native chat history is no
 API receipts remain in the project group feed after restart. A generic
 provider's reasoning setting is omitted unless it has a verified adapter.
 
-The daemon persists API profiles, keys and receipts in the local profile
-`api-providers.json` (0600, atomic replacement). This is owner-only storage,
-not an OS keychain or encrypted vault; protect the local data directory and
-backups. Keys are never returned by the registry endpoint. Local-only endpoints
+The daemon persists API profiles and receipts in the local profile
+`api-providers.json` (0600, atomic replacement). Starting with the
+[6.17B credential candidate](fork-provider-credentials-6.17b.md), direct API
+keys live in a separate owner-only file bound to opaque account/endpoint
+references. Native harness keys and sign-ins remain separate. This is not an
+OS keychain or encrypted vault; protect the local data directory and backups.
+Keys and credential references are never returned by the registry endpoint. Local-only endpoints
 reject remote/grant callers. Metered requests reserve an estimated maximum when rates and an output bound are known; completed usage is reconciled from reported token counters. A nonzero optional budget fails closed if its estimate or prior same-day charges are unknown. Unknown cost is never treated as zero-cost routing. No budget is applied when the field is blank.
 An uncertain/pending receipt retains its reservation and is not retried
 automatically. Caps are estimates, per profile and UTC day, not hard provider

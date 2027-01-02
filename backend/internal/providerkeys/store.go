@@ -35,23 +35,8 @@ func Load(dataDir string) (map[string]string, error) {
 	if dataDir == "" {
 		return nil, errors.New("AO data directory is empty")
 	}
-	file := path(dataDir)
-	info, err := os.Lstat(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]string{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("provider key store is not a regular file")
-	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return nil, err
-	}
-	var keys map[string]string
-	if err := json.Unmarshal(data, &keys); err != nil || keys == nil {
+	keys := map[string]string{}
+	if err := readCredentialJSON(dataDir, filename, &keys); err != nil || keys == nil {
 		return nil, errors.New("provider key store is invalid")
 	}
 	for name, value := range keys {

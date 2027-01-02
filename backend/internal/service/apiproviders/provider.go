@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -62,7 +61,8 @@ type SaveRequest struct {
 }
 type storedProvider struct {
 	Provider
-	APIKey string `json:"apiKey"`
+	APIKey        string `json:"-"`
+	CredentialRef string `json:"credentialRef,omitempty"`
 }
 type Registry struct {
 	Providers []Provider `json:"providers"`
@@ -107,6 +107,7 @@ type History struct {
 	Receipts []Receipt `json:"receipts"`
 }
 type state struct {
+	Version   int              `json:"version"`
 	Providers []storedProvider `json:"providers"`
 	Receipts  []Receipt        `json:"receipts"`
 }
@@ -118,67 +119,6 @@ type Store struct {
 
 func New(dir string) *Store {
 	return &Store{dir: dir, client: &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, now: time.Now}
-}
-func (s *Store) path() string { return filepath.Join(s.dir, "api-providers.json") }
-func (s *Store) read() (state, error) {
-	var st state
-	if !filepath.IsAbs(s.dir) {
-		return st, ErrUnavailable
-	}
-	f, err := os.Open(s.path())
-	if os.IsNotExist(err) {
-		return st, nil
-	}
-	if err != nil {
-		return st, ErrUnavailable
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.Mode().Perm()&0077 != 0 || info.Size() > maxState {
-		return st, ErrUnavailable
-	}
-	if err = json.NewDecoder(f).Decode(&st); err != nil {
-		return state{}, ErrUnavailable
-	}
-	return st, nil
-}
-func (s *Store) write(st state) error {
-	if err := os.MkdirAll(s.dir, 0700); err != nil {
-		return ErrUnavailable
-	}
-	f, err := os.CreateTemp(s.dir, ".api-providers-*")
-	if err != nil {
-		return ErrUnavailable
-	}
-	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(st)
-	if err == nil {
-		info, statErr := f.Stat()
-		if statErr != nil || info.Size() > maxState {
-			err = ErrUnavailable
-		}
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), s.path())
-	}
-	if err != nil {
-		return ErrUnavailable
-	}
-	d, err := os.Open(s.dir)
-	if err != nil {
-		return ErrUnavailable
-	}
-	defer d.Close()
-	if err := d.Sync(); err != nil {
-		return ErrUnavailable
-	}
-	return nil
 }
 func public(st state) Registry {
 	out := Registry{Providers: []Provider{}}
@@ -347,6 +287,9 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (Registry, error) {
 		return Registry{}, err
 	}
 	p.Models = models
+	if !p.Enabled {
+		p.APIKey = ""
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	st, err := s.read()
@@ -383,6 +326,7 @@ func (s *Store) Disable(id string) (Registry, error) {
 		if p.ID == id {
 			st.Providers[i].Enabled = false
 			st.Providers[i].APIKey = ""
+			st.Providers[i].CredentialRef = ""
 			if err = s.write(st); err != nil {
 				return Registry{}, err
 			}

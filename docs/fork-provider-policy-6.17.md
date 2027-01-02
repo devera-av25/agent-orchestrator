@@ -88,3 +88,9 @@ Do not mark the overall 6.17 milestone complete solely from this candidate.
 Rollback: keep 6.16 at its published SHA. The new daemon file is additive;
 6.16 can continue reading the mirrored local lock values. Do not delete
 the permanent profile, move production credentials or mutate active projects.
+
+
+The subsequent [6.17B credential candidate](fork-provider-credentials-6.17b.md)
+branches from the locally validated, published 6.17A commit
+`6800dd59e477e112e0c638656107d924b2cb9706`. Its validation is separate
+from promotion of the stable feature branch.

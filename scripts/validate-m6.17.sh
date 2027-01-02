@@ -36,7 +36,12 @@ NODE
 echo '=== Backend: policy, direct API, authentication and native choices ==='
 (
   cd backend
-  go test -v -count=1 ./internal/service/executionpolicy ./internal/service/apiproviders
+  # Keep native fixture configuration out of the real home; retain the existing Go caches.
+  export GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)"
+  export HOME="$AO_DATA_DIR/home" XDG_CONFIG_HOME="$AO_DATA_DIR/config" XDG_DATA_HOME="$AO_DATA_DIR/xdg-data"
+  mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
+  go test -v -count=1 ./internal/service/executionpolicy ./internal/service/apiproviders ./internal/providerkeys
+  go test -v -count=1 ./internal/service/agentauth -run 'Test(ProviderKeysList|SaveProviderKey|RemoveProviderKey|EnvironmentLoginReusesSavedKey|HarnessPanelClaimsItsKey|FailedSaveNeverLeavesAnUntrackedDeviceKey|DeepSeekHarnessKey)'
   go test -v -count=1 ./internal/httpd/controllers -run 'Test(ExecutionPolicy|ExecutionRoute|APIProviderRegistry|WorkforcePersistent|ProviderKeyRoutes|ConfigOptionsRoute|CodexAccountRoutes|ProviderSwitchChecksEffort)'
 )
 echo '=== Generated API contract ==='

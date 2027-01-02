@@ -160,3 +160,38 @@ func TestUnpublishingNeverDropsOwnershipWhileStillPublished(t *testing.T) {
 		}
 	})
 }
+
+func TestCredentialStoreRejectsUnsafeNativeFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX file permissions")
+	}
+	dir := t.TempDir()
+	if err := Save(t.Context(), dir, "OPENAI_API_KEY", "fixture-native-secret"); err != nil {
+		t.Fatal(err)
+	}
+	file := path(dir)
+	if err := os.Chmod(file, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(dir); err == nil {
+		t.Fatal("accepted a world-readable credential store")
+	}
+	if err := Save(t.Context(), dir, "OPENAI_API_KEY", "replacement"); err == nil {
+		t.Fatal("overwrote an unsafe credential store")
+	}
+	if err := os.Chmod(file, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(file, file+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file+".old", file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(dir); err == nil {
+		t.Fatal("accepted a symlink credential store")
+	}
+	if err := Save(t.Context(), dir, "OPENAI_API_KEY", "replacement"); err == nil {
+		t.Fatal("overwrote a symlink credential store")
+	}
+}
